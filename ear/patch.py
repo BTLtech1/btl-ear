@@ -1,5 +1,9 @@
 """Turns Oido's live-microphone firmware into the BTL "ear board":
-- hold the record key (GPIO 7 to GND) or the board's BOOT button to talk, let go to finish (no always-on listening);
+- hold the record key (GPIO 7) to talk, let go to finish (no always-on listening). With EAR_KEY_POWERS_MIC 1
+  (the default) the key also switches the microphone's power: 3V3 -> key -> INMP441 VDD, and a jumper from
+  the mic side of the key to GPIO 7. While the key is up the mic has no power and its clocks are stopped,
+  so it cannot hear anything (a hardware privacy cut-off). BOOT alone then records silence.
+  With EAR_KEY_POWERS_MIC 0 the key goes between GPIO 7 and GND, and BOOT works as a record key too;
 - each result is sent to the bridge over the air (ESP-NOW, board to board: no router or password) and
   also over a wire (TX on GPIO 17 at 115200 baud): "BTLL" (listening), "BTLV <text>" (what it heard),
   "BTLE <status>". Over the air it finds the bridge by calling "BTLH" on each channel until it answers "BTLA".
@@ -34,11 +38,32 @@ rep('''    const int cap = 16000 * 20;
     }
 ''')
 
+# Hardware privacy cut-off (EAR_KEY_POWERS_MIC): the capture task must pause, not wait forever in a read,
+# while the I2S channel is stopped with the key up.
+rep('static i2s_chan_handle_t g_rx;\n', '''static i2s_chan_handle_t g_rx;
+static volatile int g_mic_on = 1;     // BTL ear: 0 while the record key is up and the mic's power and clocks are off
+static volatile int g_cap_idle = 0;   // the capture task has seen g_mic_on == 0 and is not reading
+''')
+rep('''    for (;;) {
+        size_t got = 0;
+        i2s_channel_read(g_rx, raw, sizeof(raw), &got, portMAX_DELAY);
+''', '''    for (;;) {
+        if (!g_mic_on) { g_cap_idle = 1; vTaskDelay(pdMS_TO_TICKS(5)); continue; }
+        g_cap_idle = 0;
+        size_t got = 0;
+        if (i2s_channel_read(g_rx, raw, sizeof(raw), &got, pdMS_TO_TICKS(50)) != ESP_OK || !got) continue;
+''')
+
 rep('#include "driver/i2s_std.h"\n', '#include "driver/i2s_std.h"\n#include "driver/gpio.h"\n#include "driver/uart.h"\n#include "esp_wifi.h"\n#include "esp_now.h"\n#include "esp_event.h"\n#include "esp_netif.h"\n#include "nvs_flash.h"\n#include "freertos/queue.h"\n#include "esp_sleep.h"\n#include <string.h>\n')
 
-rep('// Utterance mode for the NeMo engine:', r'''// ---- BTL ear board: push-to-talk on BOOT, results to the bridge over the air (ESP-NOW) and over UART1
+rep('// Utterance mode for the NeMo engine:', r'''// ---- BTL ear board: push-to-talk on the record key, results to the bridge over the air (ESP-NOW) and over UART1
 #define EAR_PTT_GPIO 0    // the board's BOOT button
-#define EAR_KEY_GPIO 7    // record key: wired between GPIO 7 and GND (BOOT still works too)
+#define EAR_KEY_GPIO 7    // record key
+// 1: 3V3 -> record key -> INMP441 VDD, with a jumper from the mic side of the key (VDD) to GPIO 7. The mic only
+//    has power while the key is held (pressed = GPIO 7 HIGH, internal pull-down). BOOT alone records silence.
+// 0: the key goes between GPIO 7 and GND (pressed = LOW, internal pull-up) and the mic is always powered.
+#define EAR_KEY_POWERS_MIC 1
+#define EAR_MIC_WARMUP_US 300000   // INMP441 start-up after power-on is about 85-260 ms: throw that audio away
 #define EAR_TX_GPIO 17
 typedef struct { uint8_t len; char d[250]; } ear_msg_t;
 static QueueHandle_t g_earq;
@@ -151,19 +176,57 @@ static void ear_send(const char *kind, const char *text)
     uart_write_bytes(UART_NUM_1, line, n);
 }
 // Doze: after EAR_DOZE_MIN minutes without a press, turn the radio off and light-sleep the chip (a few mA
-// instead of ~100 mA, so a battery lasts days, not hours). Pressing BOOT wakes it in a few milliseconds and
+// instead of ~100 mA, so a battery lasts days, not hours). Pressing the record key wakes it in a few milliseconds and
 // that same press is the start of talking; the radio finds the bridge again within about 2 seconds,
 // and what was said waits in the queue until then.
 #define EAR_DOZE_MIN 5
-static int ear_ptt(void) { return gpio_get_level(EAR_PTT_GPIO) == 0 || gpio_get_level(EAR_KEY_GPIO) == 0; }
+#if EAR_KEY_POWERS_MIC
+static int ear_key(void) { return gpio_get_level(EAR_KEY_GPIO) == 1; }
+#define EAR_KEY_WAKE GPIO_INTR_HIGH_LEVEL
+#else
+static int ear_key(void) { return gpio_get_level(EAR_KEY_GPIO) == 0; }
+#define EAR_KEY_WAKE GPIO_INTR_LOW_LEVEL
+#endif
+static int ear_ptt(void) { return gpio_get_level(EAR_PTT_GPIO) == 0 || ear_key(); }
+
+// Mic clocks on or off. With the key up the mic has no power; clocks still running into it would partly power
+// it through its input protection diodes (defeating the cut-off and stressing the chip), so the I2S channel is
+// stopped and SCK and WS are held low. The capture task pauses while it's off instead of waiting in a read.
+static const i2s_std_gpio_config_t EAR_I2S_PINS = {.mclk = I2S_GPIO_UNUSED, .bclk = CONFIG_TASR_I2S_BCLK, .ws = CONFIG_TASR_I2S_WS,
+                                                   .dout = I2S_GPIO_UNUSED, .din = CONFIG_TASR_I2S_DIN};
+static void ear_mic_power(int on)
+{
+    if (on == g_mic_on) return;
+    if (on) {
+        i2s_channel_reconfig_std_gpio(g_rx, &EAR_I2S_PINS);   // hand SCK, WS and SD back to I2S
+        i2s_channel_enable(g_rx);
+        g_cap_idle = 0;
+        g_mic_on = 1;
+        return;
+    }
+    g_mic_on = 0;
+    for (int i = 0; i < 40 && !g_cap_idle; i++) vTaskDelay(pdMS_TO_TICKS(5));   // let the capture task leave its read
+    i2s_channel_disable(g_rx);
+    gpio_set_level(CONFIG_TASR_I2S_BCLK, 0);
+    gpio_set_level(CONFIG_TASR_I2S_WS, 0);
+    gpio_config_t o = {.pin_bit_mask = (1ULL << CONFIG_TASR_I2S_BCLK) | (1ULL << CONFIG_TASR_I2S_WS), .mode = GPIO_MODE_OUTPUT,
+                       .pull_up_en = GPIO_PULLUP_DISABLE, .pull_down_en = GPIO_PULLDOWN_DISABLE, .intr_type = GPIO_INTR_DISABLE};
+    gpio_config(&o);   // plain GPIO outputs, held low
+    gpio_set_level(CONFIG_TASR_I2S_BCLK, 0);
+    gpio_set_level(CONFIG_TASR_I2S_WS, 0);
+    gpio_config_t d = {.pin_bit_mask = 1ULL << CONFIG_TASR_I2S_DIN, .mode = GPIO_MODE_INPUT,
+                       .pull_up_en = GPIO_PULLUP_DISABLE, .pull_down_en = GPIO_PULLDOWN_DISABLE, .intr_type = GPIO_INTR_DISABLE};
+    gpio_config(&d);   // SD: plain input, no pull-up feeding the unpowered mic
+    xStreamBufferReset(g_ring);
+}
 static void ear_doze(void)
 {
     const int radio = g_earq != NULL;
-    printf("BTL ear board: dozing to save power; press the record key or BOOT to wake and talk\n");
-    if (radio) { ear_send("BTLE", "dozing: press the record key or BOOT to wake and talk"); vTaskDelay(pdMS_TO_TICKS(400)); esp_wifi_stop(); }
+    printf("BTL ear board: dozing to save power; hold the record key (GPIO 7) to wake and talk\n");
+    if (radio) { ear_send("BTLE", "dozing: hold the record key (GPIO 7) to wake and talk"); vTaskDelay(pdMS_TO_TICKS(400)); esp_wifi_stop(); }
     uart_wait_tx_done(UART_NUM_1, pdMS_TO_TICKS(200));
     gpio_wakeup_enable(EAR_PTT_GPIO, GPIO_INTR_LOW_LEVEL);
-    gpio_wakeup_enable(EAR_KEY_GPIO, GPIO_INTR_LOW_LEVEL);
+    gpio_wakeup_enable(EAR_KEY_GPIO, EAR_KEY_WAKE);
     esp_sleep_enable_gpio_wakeup();
     esp_light_sleep_start();
     gpio_wakeup_disable(EAR_PTT_GPIO);
@@ -179,16 +242,29 @@ static void ear_doze(void)
 }
 static void ear_init(void)
 {
-    gpio_config_t g = {.pin_bit_mask = (1ULL << EAR_PTT_GPIO) | (1ULL << EAR_KEY_GPIO), .mode = GPIO_MODE_INPUT, .pull_up_en = GPIO_PULLUP_ENABLE,
+    gpio_config_t g = {.pin_bit_mask = 1ULL << EAR_PTT_GPIO, .mode = GPIO_MODE_INPUT, .pull_up_en = GPIO_PULLUP_ENABLE,
                        .pull_down_en = GPIO_PULLDOWN_DISABLE, .intr_type = GPIO_INTR_DISABLE};
-    gpio_config(&g);
+    gpio_config(&g);   // BOOT: pressed = LOW
+    gpio_config_t k = {.pin_bit_mask = 1ULL << EAR_KEY_GPIO, .mode = GPIO_MODE_INPUT,
+                       .pull_up_en = EAR_KEY_POWERS_MIC ? GPIO_PULLUP_DISABLE : GPIO_PULLUP_ENABLE,
+                       .pull_down_en = EAR_KEY_POWERS_MIC ? GPIO_PULLDOWN_ENABLE : GPIO_PULLDOWN_DISABLE, .intr_type = GPIO_INTR_DISABLE};
+    gpio_config(&k);   // record key: pressed = HIGH when it powers the mic, else LOW
+    // keep these pins as they are during doze (light sleep): the key's pull and the low clock lines hold
+    gpio_sleep_sel_dis(EAR_PTT_GPIO);
+    gpio_sleep_sel_dis(EAR_KEY_GPIO);
+    gpio_sleep_sel_dis(CONFIG_TASR_I2S_BCLK);
+    gpio_sleep_sel_dis(CONFIG_TASR_I2S_WS);
+#if EAR_KEY_POWERS_MIC
+    if (!ear_key()) ear_mic_power(0);   // key up: the mic has no power, so stop its clocks right away
+#endif
     uart_config_t u = {.baud_rate = 115200, .data_bits = UART_DATA_8_BITS, .parity = UART_PARITY_DISABLE,
                        .stop_bits = UART_STOP_BITS_1, .flow_ctrl = UART_HW_FLOWCTRL_DISABLE, .source_clk = UART_SCLK_DEFAULT};
     uart_driver_install(UART_NUM_1, 256, 2048, 0, NULL, 0);
     uart_param_config(UART_NUM_1, &u);
     uart_set_pin(UART_NUM_1, EAR_TX_GPIO, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
     ear_radio_start();
-    ear_send("BTLE", "ready (Oido speech model): hold the record key (GPIO 7) or BOOT to talk");
+    ear_send("BTLE", EAR_KEY_POWERS_MIC ? "ready (Oido speech model): hold the record key (GPIO 7) to talk"
+                                         : "ready (Oido speech model): hold the record key (GPIO 7) or BOOT to talk");
 }
 
 // Utterance mode for the NeMo engine:''')
@@ -198,11 +274,21 @@ rep('''        int fed = 0;
             size_t got = xStreamBufferReceive(g_ring, in, sizeof(in), portMAX_DELAY);
             const int n = tasr_seg_feed(&seg, in, (int)(got / 2));
 ''', '''        int fed = 0, armed = 0, was_ptt = 0;
-        int64_t rel_t = 0, last_use = esp_timer_get_time();
+        int64_t rel_t = 0, last_use = esp_timer_get_time(), mic_on_t = 0;
         ear_init();
-        printf("BTL ear board: hold the record key (GPIO 7) or BOOT to talk, let go to finish\\n");
+        printf(EAR_KEY_POWERS_MIC ? "BTL ear board: hold the record key (GPIO 7) to talk, let go to finish (the key powers the mic, so BOOT alone records silence)\\n"
+                                  : "BTL ear board: hold the record key (GPIO 7) or BOOT to talk, let go to finish\\n");
         for (;;) {
-            size_t got = xStreamBufferReceive(g_ring, in, sizeof(in), portMAX_DELAY);
+            // a timeout, so key presses and the doze timer are still seen while no audio comes in (mic off)
+            size_t got = xStreamBufferReceive(g_ring, in, sizeof(in), pdMS_TO_TICKS(50));
+#if EAR_KEY_POWERS_MIC
+            {
+                const int key = ear_key();
+                if (key && !g_mic_on) { ear_mic_power(1); mic_on_t = esp_timer_get_time(); got = 0; }
+                else if (!key && g_mic_on) { ear_mic_power(0); got = 0; }
+                if (got && esp_timer_get_time() - mic_on_t < EAR_MIC_WARMUP_US) got = 0;   // mic still starting up: drop it
+            }
+#endif
             const int ptt = ear_ptt();
             if (ptt && !was_ptt) {  // pressed: start fresh
                 tasr_seg_next(&seg);
@@ -213,8 +299,10 @@ rep('''        int fed = 0;
             }
             if (!ptt && was_ptt) rel_t = esp_timer_get_time();
             was_ptt = ptt;
-            seg.hang = ptt ? 1000000 : CONFIG_TASR_SEG_HANG_MS / 20;  // while BOOT is held a pause doesn't end it
-            int n = tasr_seg_feed(&seg, in, (int)(got / 2));
+            seg.hang = ptt ? 1000000 : CONFIG_TASR_SEG_HANG_MS / 20;  // while the key is held a pause doesn't end it
+            int n = 0;
+            // key up: no feeding at all with the cut-off wiring (the mic is off, so it would only learn silence as room noise)
+            if (got && (armed || !EAR_KEY_POWERS_MIC)) n = tasr_seg_feed(&seg, in, (int)(got / 2));
             if (armed && !ptt && rel_t && esp_timer_get_time() - rel_t > 300000) {  // 0.3 s after letting go: finish
                 if (!n && seg.speech) n = seg.n;
                 if (!n) {
@@ -226,7 +314,7 @@ rep('''        int fed = 0;
                     continue;
                 }
             }
-            if (!armed) {  // BOOT not held: keep learning the room's noise, ignore speech
+            if (!armed) {  // key not held: ignore speech (old wiring: the segmenter keeps learning the room's noise)
                 if (seg.speech || n) tasr_seg_next(&seg);
                 hearing = 0;
                 if (!ptt && esp_timer_get_time() - last_use > (int64_t)EAR_DOZE_MIN * 60 * 1000000) {

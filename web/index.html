@@ -58,7 +58,8 @@
   <nav><a href="https://github.com/BTLtech1/btl-ear">GitHub</a></nav></div></header>
 <main class="wrap">
   <h1>Say a label. It prints.</h1>
-  <p class="lead">The ear is a small microphone board. Hold its key, say the label, let go: it works out the words by
+  <p class="lead">The ear is a small microphone board. Hold its key, say the label, let go: the mic only has power
+    while the key is down. It works out the words by
     itself and sends them to a <a href="https://btltech1.github.io/esp32-label-printer-bridge/">BTL Print Bridge</a>,
     which prints them as big as they fit on your label.</p>
 
@@ -81,7 +82,7 @@
   <ol>
     <li>Open your bridge's page, then <b>Voice page</b>, and tap <b>Pair</b>.</li>
     <li>Switch the ear on within 5 minutes. The voice page says "paired".</li>
-    <li>Hold the record key (or BOOT), say the label, let go. It prints about a second later.</li>
+    <li>Hold the record key, say the label, let go. It prints about a second later.</li>
   </ol>
   <p>The ear talks to the bridge board-to-board over the air, with no router or password, so it also works away from
     home. After 5 minutes without a press it dozes to save battery; the next press wakes it and starts listening.</p>
@@ -90,8 +91,8 @@
   <table>
     <tr><th>Part</th><th>Notes</th></tr>
     <tr><td>ESP32-S3 board, N16R8</td><td>16 MB flash and 8 MB PSRAM. Smaller ones don't fit the speech model.</td></tr>
-    <tr><td>INMP441 microphone</td><td>VDD to 3V3, GND and L/R to GND, SCK to GPIO 9, WS to GPIO 10, SD to GPIO 11</td></tr>
-    <tr><td>Record key (optional)</td><td>Any button or keyboard switch between GPIO 7 and GND. BOOT works too.</td></tr>
+    <tr><td>INMP441 microphone</td><td>GND and L/R to GND, SCK to GPIO 9, WS to GPIO 10, SD to GPIO 11. VDD goes through the record key.</td></tr>
+    <tr><td>Record key</td><td>Any button or keyboard switch: 3V3 to one side, the mic's VDD to the other, and a jumper from the mic side to GPIO 7. The mic only has power while you hold it.</td></tr>
     <tr><td>Wire to the bridge (optional)</td><td>Instead of over the air: ear GPIO 17 to bridge GPIO 18, GND to GND.</td></tr>
   </table>
   <p class="note">Power it from a good USB charger. A weak laptop port can brown it out when the radio starts.</p>

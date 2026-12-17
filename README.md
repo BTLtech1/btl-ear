@@ -14,9 +14,16 @@ Personal and hobby use only: the speech model inside is non-commercial. See [Lic
 | Part | Notes |
 | --- | --- |
 | ESP32-S3 board, N16R8 | 16 MB flash, 8 MB PSRAM. Smaller boards don't fit the speech model. |
-| INMP441 microphone | VDD to 3V3, GND and L/R to GND, SCK to GPIO 9, WS to GPIO 10, SD to GPIO 11 |
-| Record key (optional) | Any button or keyboard switch between GPIO 7 and GND. The board's BOOT button works too. |
+| INMP441 microphone | GND and L/R to GND, SCK to GPIO 9, WS to GPIO 10, SD to GPIO 11. VDD goes through the record key (below). |
+| Record key | Any button or keyboard switch: 3V3 to one side of the key, the mic's VDD to the other side, and a jumper from that mic side to GPIO 7. |
 | A BTL Print Bridge | Version 1.25.0 or newer, with a label printer. |
+
+The record key switches the microphone's power, so the mic can only hear while you hold it (a privacy
+cut-off in the wiring, not just in software). While the key is up the firmware also stops the mic's clock
+lines, so nothing powers it through them. BOOT alone records silence with this wiring.
+
+Older wiring (key between GPIO 7 and GND, mic VDD straight to 3V3) needs `EAR_KEY_POWERS_MIC 0` in
+[ear/patch.py](ear/patch.py) and your own build.
 
 Use a good USB charger: a weak laptop port can brown the board out when its radio starts.
 
@@ -24,11 +31,11 @@ Use a good USB charger: a weak laptop port can brown the board out when its radi
 
 1. Install it from the [install page](https://btltech1.github.io/btl-ear/) by USB.
 2. On your bridge's page open **Voice page** and tap **Pair**, then switch the ear on within 5 minutes.
-3. Hold the record key (or BOOT), say the label, let go.
+3. Hold the record key, say the label, let go.
 
 ## How it works
 
-- Push-to-talk only: the microphone is listened to only while the key is held.
+- Push-to-talk only: the microphone has power only while the key is held.
 - Speech recognition runs on the ear itself, with [Oído](https://github.com/lokutor-ai/oido)'s small English model.
   Text arrives about 0.2 s after you let go.
 - The ear finds the bridge over the air (ESP-NOW, board to board: no router or password), so it also works away from

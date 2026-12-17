@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Install BTL Ear: say a label, it prints</title>
+<meta name="description" content="Firmware for a push-to-talk microphone board that turns speech into label text for the BTL Print Bridge. Installs from your browser.">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2315171d'/%3E%3Crect x='24' y='10' width='16' height='28' rx='8' fill='%23ffbf1f'/%3E%3Cpath d='M17 30a15 15 0 0 0 30 0' fill='none' stroke='%239aa2ae' stroke-width='4' stroke-linecap='round'/%3E%3Crect x='30' y='45' width='4' height='9' fill='%239aa2ae'/%3E%3C/svg%3E">
+<meta name="theme-color" content="#15171d">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@500;700&family=Source+Sans+3:wght@400;500;600&family=Red+Hat+Mono:wght@500&display=swap">
+<script type="module" src="https://unpkg.com/esp-web-tools@10.1.1/dist/web/install-button.js?module"></script>
+<style>
+  /* Same colours and type as the BTL Print Bridge install page */
+  :root{
+    --bg:#f5f6f8; --surface:#fff; --ink:#15171d; --muted:#5a6070; --line:#dde1e8;
+    --glow:#ffbf1f; --glow-ink:#8a5d00; --on-glow:#1b1400; --warn:#b3261e;
+    --f-display:"Schibsted Grotesk","Avenir Next",system-ui,sans-serif;
+    --f-body:"Source Sans 3",system-ui,-apple-system,"Segoe UI",sans-serif;
+    --f-mono:"Red Hat Mono",ui-monospace,"SF Mono",Menlo,monospace;
+    --mdc-theme-primary:#15171d; --mdc-theme-secondary:#ffbf1f;
+    color-scheme:light;
+  }
+  @media (prefers-color-scheme: dark){:root{
+    --bg:#0f1115; --surface:#171a21; --ink:#eceef3; --muted:#9aa1b0; --line:#282d37;
+    --glow:#ffc83a; --glow-ink:#ffc83a; --warn:#ff8a80; color-scheme:dark}}
+  *,*::before,*::after{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:400 16px/1.6 var(--f-body)}
+  a{color:inherit;text-decoration-color:var(--glow);text-decoration-thickness:2px;text-underline-offset:3px}
+  a:hover{color:var(--glow-ink)}
+  b{font-weight:600}
+  .wrap{max-width:720px;margin:0 auto;padding:0 16px}
+  header{border-bottom:1px solid var(--line)}
+  header .wrap{display:flex;align-items:baseline;gap:8px;padding-block:14px}
+  .mark{font:700 22px/1 var(--f-display);letter-spacing:.02em}
+  .mark-sub{color:var(--muted);font-size:14px}
+  header nav{margin-left:auto;font-size:15px}
+  header nav a{color:var(--muted);text-decoration:none}
+  h1{font:700 clamp(30px,6vw,44px)/1.1 var(--f-display);margin:36px 0 10px;letter-spacing:-.01em}
+  h2{font:700 21px/1.25 var(--f-display);margin:36px 0 8px}
+  .lead{font-size:18px;color:var(--muted);margin:0 0 24px;max-width:56ch}
+  .card{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:20px;margin:20px 0}
+  ol{padding-left:22px} li{margin:6px 0}
+  code,.mono{font-family:var(--f-mono);font-size:14px}
+  table{border-collapse:collapse;width:100%;font-size:15px}
+  td,th{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line)}
+  th{font-weight:600;color:var(--muted)}
+  esp-web-install-button button[slot=activate]{font:600 17px/1 var(--f-body);background:var(--glow);color:var(--on-glow);
+    border:0;border-radius:10px;padding:14px 22px;cursor:pointer}
+  .note{font-size:15px;color:var(--muted)}
+  .warn{color:var(--warn)}
+  footer{border-top:1px solid var(--line);margin-top:48px;padding:20px 0 40px;font-size:14px;color:var(--muted)}
+</style>
+</head>
+<body>
+<header><div class="wrap"><span class="mark">BTL</span><span class="mark-sub">Ear</span>
+  <nav><a href="https://github.com/BTLtech1/btl-ear">GitHub</a></nav></div></header>
+<main class="wrap">
+  <h1>Say a label. It prints.</h1>
+  <p class="lead">The ear is a small microphone board. Hold its key, say the label, let go: it works out the words by
+    itself and sends them to a <a href="https://btltech1.github.io/esp32-label-printer-bridge/">BTL Print Bridge</a>,
+    which prints them as big as they fit on your label.</p>
+
+  <div class="card">
+    <b>Install or update</b> <span class="note" id="ver"></span>
+    <ol>
+      <li>Plug the ear board into this computer by its <b>USB</b> port (on two-port boards, the one marked USB, not COM/UART).</li>
+      <li>Click the button and pick the board. Use Chrome or Edge on a computer.</li>
+      <li>It takes about 3 minutes: the speech model is about 9 MB.</li>
+    </ol>
+    <esp-web-install-button manifest="manifest.json">
+      <button slot="activate">Install BTL Ear</button>
+      <span slot="unsupported">This browser can't install it. Use Chrome or Edge on a computer.</span>
+      <span slot="not-allowed">Open this page over https to install.</span>
+    </esp-web-install-button>
+    <p class="note">The board doesn't show up, or it stops partway? Unplug it, hold its <b>BOOT</b> button while you plug it back in, then try again.</p>
+  </div>
+
+  <h2>Then pair it with your bridge</h2>
+  <ol>
+    <li>Open your bridge's page, then <b>Voice page</b>, and tap <b>Pair</b>.</li>
+    <li>Switch the ear on within 5 minutes. The voice page says "paired".</li>
+    <li>Hold the record key (or BOOT), say the label, let go. It prints about a second later.</li>
+  </ol>
+  <p>The ear talks to the bridge board-to-board over the air, with no router or password, so it also works away from
+    home. After 5 minutes without a press it dozes to save battery; the next press wakes it and starts listening.</p>
+
+  <h2>What you need</h2>
+  <table>
+    <tr><th>Part</th><th>Notes</th></tr>
+    <tr><td>ESP32-S3 board, N16R8</td><td>16 MB flash and 8 MB PSRAM. Smaller ones don't fit the speech model.</td></tr>
+    <tr><td>INMP441 microphone</td><td>VDD to 3V3, GND and L/R to GND, SCK to GPIO 9, WS to GPIO 10, SD to GPIO 11</td></tr>
+    <tr><td>Record key (optional)</td><td>Any button or keyboard switch between GPIO 7 and GND. BOOT works too.</td></tr>
+    <tr><td>Wire to the bridge (optional)</td><td>Instead of over the air: ear GPIO 17 to bridge GPIO 18, GND to GND.</td></tr>
+  </table>
+  <p class="note">Power it from a good USB charger. A weak laptop port can brown it out when the radio starts.</p>
+
+  <h2>Licence: personal and hobby use</h2>
+  <p>The ear is built on <a href="https://github.com/lokutor-ai/oido">Oído</a> by Lokutor. The code is GPL-3.0. The speech
+    model inside the firmware is <b>"Oído model by Lokutor (lokutor.com), CC BY-NC-SA 4.0"</b>, adapted from NVIDIA's
+    stt_en_conformer_ctc_small (CC-BY-4.0), with <a href="https://github.com/lokutor-ai/oido/blob/main/models/TERMS.md">Lokutor's terms</a>.
+    <span class="warn">That means no commercial use, including inside a business,</span> without a licence from
+    Lokutor (<a href="mailto:contact@lokutor.com">contact@lokutor.com</a>; they offer no-cost licences to small makers).
+    Details in <a href="https://github.com/BTLtech1/btl-ear/blob/main/NOTICE.md">NOTICE.md</a>.</p>
+</main>
+<footer><div class="wrap">BTL Ear · <a href="https://github.com/BTLtech1/btl-ear">source</a> ·
+  <a href="https://btltech1.github.io/esp32-label-printer-bridge/">BTL Print Bridge</a></div></footer>
+<script>
+fetch('version.json',{cache:'no-store'}).then(r=>r.json()).then(j=>{document.getElementById('ver').textContent='(version '+j.version+')'}).catch(()=>{});
+</script>
+</body>
+</html>

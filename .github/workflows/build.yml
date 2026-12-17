@@ -1,0 +1,90 @@
+name: Build the ear firmware and install page
+
+# Builds Oído (lokutor-ai/oido, pinned below) with ear/patch.py applied, for an ESP32-S3 N16R8, and publishes the
+# install page with GitHub Pages. Code: GPL-3.0. Model files inside the firmware: CC BY-NC-SA 4.0 (see NOTICE.md).
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: espressif/idf:v5.5.1
+    defaults:
+      run:
+        shell: bash
+    env:
+      OIDO_SHA: c8d60325ba8bffd4bad65a9ac63c713ee64d1aae
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Get Oído at a fixed version
+        run: |
+          git config --global --add safe.directory '*'
+          mkdir oido && cd oido && git init -q && git remote add origin https://github.com/lokutor-ai/oido
+          git fetch -q --depth 1 origin "$OIDO_SHA" && git checkout -q FETCH_HEAD
+          ls -la models/oido_v2a.tnm models/oido_v2.tlm
+
+      - name: Apply the ear changes and build
+        run: |
+          . "$IDF_PATH/export.sh" > /dev/null
+          python3 ear/patch.py oido
+          cp ear/sdkconfig.ear oido/esp32/firmware/
+          cd oido/esp32/firmware
+          idf.py -B build -D SDKCONFIG=sdkconfig_ear -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.nemo4;sdkconfig.mic;sdkconfig.ear" -D TASR_2C=0 build
+
+      - name: Assemble the install page
+        run: |
+          . "$IDF_PATH/export.sh" > /dev/null
+          mkdir -p out site/firmware
+          python3 - <<'PY'
+          import struct
+          # the model and word list go in their own flash areas: 4-byte length, 12 zero bytes, then the file
+          for src, dst in (("oido/models/oido_v2a.tnm", "out/model.bin"), ("oido/models/oido_v2.tlm", "out/lm.bin")):
+              b = open(src, "rb").read()
+              open(dst, "wb").write(struct.pack("<I", len(b)) + b"\0" * 12 + b)
+          PY
+          B=oido/esp32/firmware/build
+          esptool.py --chip esp32s3 merge_bin -o out/full.bin --flash_mode keep --flash_size 16MB --flash_freq 80m \
+            0x0 $B/bootloader/bootloader.bin 0x8000 $B/partition_table/partition-table.bin 0x10000 $B/tinyasr_fw.bin \
+            0x610000 out/model.bin 0xE60000 out/lm.bin
+          python3 - <<'PY'
+          # three parts without the long empty stretches between them (installs faster and doesn't stall)
+          d = open("out/full.bin", "rb").read()
+          def trim(a, b):
+              while b > a and d[b - 1] == 0xFF: b -= 1
+              return d[a:b]
+          p = trim(0, 0x610000); p += b"\xff" * ((-len(p)) % 4096)
+          open("site/firmware/btl-ear-1-program.bin", "wb").write(p)
+          open("site/firmware/btl-ear-2-model.bin", "wb").write(trim(0x610000, 0xE60000))
+          open("site/firmware/btl-ear-3-words.bin", "wb").write(trim(0xE60000, len(d)))
+          PY
+          VERSION="$(date -u +%Y.%m.%d)-${GITHUB_SHA::7}"
+          sed "s/__VERSION__/${VERSION}/" web/manifest.json > site/manifest.json
+          echo "{\"version\":\"$VERSION\"}" > site/version.json
+          cp web/index.html site/index.html
+          ls -la site site/firmware
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

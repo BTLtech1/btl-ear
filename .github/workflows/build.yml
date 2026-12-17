@@ -4,7 +4,7 @@ name: Build the ear firmware and install page
 # install page with GitHub Pages. Code: GPL-3.0. Model files inside the firmware: CC BY-NC-SA 4.0 (see NOTICE.md).
 on:
   push:
-    branches: [main]
+    branches: [main, dev]   # dev: build only (a compile check), main: build and publish
   workflow_dispatch:
 
 permissions:
@@ -27,6 +27,9 @@ jobs:
       OIDO_SHA: c8d60325ba8bffd4bad65a9ac63c713ee64d1aae
     steps:
       - uses: actions/checkout@v4
+
+      - name: Version
+        run: echo "BTL_EAR_VERSION=$(date -u +%Y.%m.%d)-${GITHUB_SHA::7}" >> "$GITHUB_ENV"
 
       - name: Get Oído at a fixed version
         run: |
@@ -69,17 +72,20 @@ jobs:
           open("site/firmware/btl-ear-2-model.bin", "wb").write(trim(0x610000, 0xE60000))
           open("site/firmware/btl-ear-3-words.bin", "wb").write(trim(0xE60000, len(d)))
           PY
-          VERSION="$(date -u +%Y.%m.%d)-${GITHUB_SHA::7}"
+          VERSION="$BTL_EAR_VERSION"
+          cp $B/tinyasr_fw.bin site/firmware/btl-ear-app.bin   # the program alone: what the bridge sends for an update
           sed "s/__VERSION__/${VERSION}/" web/manifest.json > site/manifest.json
           echo "{\"version\":\"$VERSION\"}" > site/version.json
           cp web/index.html site/index.html
           ls -la site site/firmware
 
       - uses: actions/upload-pages-artifact@v3
+        if: github.ref == 'refs/heads/main'
         with:
           path: site
 
   deploy:
+    if: github.ref == 'refs/heads/main'
     needs: build
     runs-on: ubuntu-latest
     environment:

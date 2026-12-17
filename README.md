@@ -43,6 +43,10 @@ Use a good USB charger: a weak laptop port can brown the board out when its radi
 - After 5 minutes without a press it dozes (radio off) to save battery. The next press wakes it and starts listening.
 - What it sends, as text lines: `BTLL` (listening), `BTLV <words>` (what it heard), `BTLE <status>`.
 - Its USB console shows what it heard and how loud it was, which helps if words come out wrong.
+- Updates over the air: the bridge's voice page shows the ear's version and, when a newer one is out, an
+  **Update the ear** button. Your browser downloads the new program from this site, the bridge passes it to the
+  ear (about a minute), and the ear checks it and restarts on it. The ear keeps two program slots, so if a new
+  version doesn't start properly it goes back to the old one. Needs bridge 1.26.0 or newer.
 
 ## Building it yourself
 

@@ -8,7 +8,7 @@
   also over a wire (TX on GPIO 17 at 115200 baud): "BTLL" (listening), "BTLV <text>" (what it heard),
   "BTLE <status>". Over the air it finds the bridge by calling "BTLH" on each channel until it answers "BTLA".
 Run from the root of an Oido checkout (lokutor-ai/oido). Changes are kept small on purpose."""
-import sys, pathlib
+import sys, pathlib, os, re
 root = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else ".")
 mic = root / "esp32/firmware/main/mic.c"
 cm = root / "esp32/firmware/main/CMakeLists.txt"
@@ -54,7 +54,7 @@ rep('''    for (;;) {
         if (i2s_channel_read(g_rx, raw, sizeof(raw), &got, pdMS_TO_TICKS(50)) != ESP_OK || !got) continue;
 ''')
 
-rep('#include "driver/i2s_std.h"\n', '#include "driver/i2s_std.h"\n#include "driver/gpio.h"\n#include "driver/uart.h"\n#include "esp_wifi.h"\n#include "esp_now.h"\n#include "esp_event.h"\n#include "esp_netif.h"\n#include "nvs_flash.h"\n#include "freertos/queue.h"\n#include "esp_sleep.h"\n#include <string.h>\n')
+rep('#include "driver/i2s_std.h"\n', '#include "driver/i2s_std.h"\n#include "driver/gpio.h"\n#include "driver/uart.h"\n#include "esp_wifi.h"\n#include "esp_now.h"\n#include "esp_event.h"\n#include "esp_netif.h"\n#include "nvs_flash.h"\n#include "freertos/queue.h"\n#include "esp_sleep.h"\n#include "esp_ota_ops.h"\n#include <string.h>\n')
 
 rep('// Utterance mode for the NeMo engine:', r'''// ---- BTL ear board: push-to-talk on the record key, results to the bridge over the air (ESP-NOW) and over UART1
 #define EAR_PTT_GPIO 0    // the board's BOOT button
@@ -71,9 +71,89 @@ static uint8_t g_bridge[6];
 static volatile int g_have_bridge, g_acked, g_sent, g_sent_ok;
 static const uint8_t EAR_BCAST[6] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
 
+#define BTL_EAR_VERSION "@@BTL_EAR_VERSION@@"
+
+// Updates over the air, passed on by the paired bridge (its voice page has the button). Messages from the bridge:
+// "BTLU"+size: get ready (erases the spare app slot), "BTLD"+offset+data: a piece, "BTLF": finished, "BTLQ": which
+// version? Replies: "BTLK"+next offset wanted, "BTLO" installed (then it restarts), "BTLX"+0+reason, "BTLI <version>".
+// The new firmware goes into the other app slot; the old one stays until the new one has started its radio once
+// (rollback), so a bad update can't leave the ear unusable.
+typedef struct { uint8_t len; uint8_t d[250]; } ear_upd_msg_t;
+static QueueHandle_t g_updq;
+static volatile int g_updating;
+static void ear_upd_reply(const char *tag, uint32_t v, const char *txt)
+{
+    uint8_t b[80];
+    memcpy(b, tag, 4); memcpy(b + 4, &v, 4);
+    int n = 8;
+    if (txt) { int l = strlen(txt); if (l > 64) l = 64; memcpy(b + 8, txt, l); n += l; }
+    esp_now_send(g_bridge, b, n);
+}
+static void ear_upd_task(void *arg)
+{
+    (void)arg;
+    esp_ota_handle_t h = 0;
+    const esp_partition_t *part = NULL;
+    uint32_t size = 0, next = 0;
+    int64_t last = 0;
+    ear_upd_msg_t m;
+    for (;;) {
+        if (xQueueReceive(g_updq, &m, pdMS_TO_TICKS(1000)) != pdTRUE) {
+            if (h && esp_timer_get_time() - last > 60000000) { esp_ota_abort(h); h = 0; g_updating = 0; printf("BTL ear board: update stopped (the bridge went quiet)\n"); }
+            continue;
+        }
+        last = esp_timer_get_time();
+        const char t = m.d[3];
+        if (t == 'Q') {
+            char v[72]; int l = snprintf(v, sizeof v, "BTLI %s", BTL_EAR_VERSION);
+            esp_now_send(g_bridge, (const uint8_t *)v, l);
+        } else if (t == 'U' && m.len >= 8) {
+            uint32_t sz; memcpy(&sz, m.d + 4, 4);
+            if (h) { esp_ota_abort(h); h = 0; }
+            part = esp_ota_get_next_update_partition(NULL);
+            if (!part || !sz || sz > part->size) { ear_upd_reply("BTLX", 0, "no room for that update"); g_updating = 0; continue; }
+            g_updating = 1;
+            printf("BTL ear board: receiving an update (%u bytes) into %s\n", (unsigned)sz, part->label);
+            esp_err_t e = esp_ota_begin(part, sz, &h);   // erases what it needs first (a few seconds)
+            if (e != ESP_OK) { ear_upd_reply("BTLX", 0, esp_err_to_name(e)); h = 0; g_updating = 0; continue; }
+            size = sz; next = 0;
+            ear_upd_reply("BTLK", 0, NULL);
+        } else if (t == 'D' && h && m.len > 8) {
+            uint32_t off; memcpy(&off, m.d + 4, 4);
+            const int n = m.len - 8;
+            if (off == next && next + n <= size) {
+                esp_err_t e = esp_ota_write(h, m.d + 8, n);
+                if (e != ESP_OK) { ear_upd_reply("BTLX", 0, esp_err_to_name(e)); esp_ota_abort(h); h = 0; g_updating = 0; continue; }
+                next += n;
+            }
+            ear_upd_reply("BTLK", next, NULL);   // also answers a repeated piece, so the bridge picks up where we are
+        } else if (t == 'F' && h) {
+            if (next != size) { ear_upd_reply("BTLK", next, NULL); continue; }
+            esp_err_t e = esp_ota_end(h);   // checks the whole image (its checksum and SHA-256)
+            h = 0;
+            if (e == ESP_OK) e = esp_ota_set_boot_partition(part);
+            if (e != ESP_OK) { ear_upd_reply("BTLX", 0, e == ESP_ERR_OTA_VALIDATE_FAILED ? "the update file was damaged" : esp_err_to_name(e)); g_updating = 0; continue; }
+            ear_upd_reply("BTLO", 0, NULL);
+            printf("BTL ear board: update installed, restarting\n");
+            vTaskDelay(pdMS_TO_TICKS(600));
+            esp_restart();
+        } else if (t == 'F' || t == 'D') {
+            ear_upd_reply("BTLX", 0, "no update in progress (start again)");
+        }
+    }
+}
+
 static void ear_now_recv(const esp_now_recv_info_t *info, const uint8_t *data, int len)
 {
-    if (len >= 4 && !memcmp(data, "BTLA", 4)) { memcpy(g_bridge, info->src_addr, 6); g_acked = 1; }
+    if (len >= 4 && !memcmp(data, "BTLA", 4)) { memcpy(g_bridge, info->src_addr, 6); g_acked = 1; return; }
+    // update messages: only from the bridge it found
+    if (len >= 4 && g_updq && g_have_bridge && !memcmp(info->src_addr, g_bridge, 6) && !memcmp(data, "BTL", 3) &&
+        (data[3] == 'U' || data[3] == 'D' || data[3] == 'F' || data[3] == 'Q')) {
+        ear_upd_msg_t m;
+        m.len = len > 250 ? 250 : len;
+        memcpy(m.d, data, m.len);
+        xQueueSend(g_updq, &m, 0);
+    }
 }
 static void ear_now_sent(const esp_now_send_info_t *tx, esp_now_send_status_t st)
 {
@@ -156,6 +236,8 @@ static void ear_radio_start(void)
     memcpy(pi.peer_addr, EAR_BCAST, 6); pi.channel = 0; pi.ifidx = WIFI_IF_STA; pi.encrypt = false;
     esp_now_add_peer(&pi);
     g_earq = xQueueCreate(6, sizeof(ear_msg_t));
+    g_updq = xQueueCreate(8, sizeof(ear_upd_msg_t));
+    xTaskCreatePinnedToCore(ear_upd_task, "ear_upd", 4096, NULL, 4, NULL, 1);
     xTaskCreatePinnedToCore(ear_now_task, "ear_now", 4096, NULL, 5, NULL, 1);
     printf("BTL ear board: radio on (free internal %u, PSRAM %u)\n", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
            (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
@@ -263,8 +345,11 @@ static void ear_init(void)
     uart_param_config(UART_NUM_1, &u);
     uart_set_pin(UART_NUM_1, EAR_TX_GPIO, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
     ear_radio_start();
+    esp_ota_mark_app_valid_cancel_rollback();   // this version starts fine: keep it (after an update, else the old one comes back)
+    printf("BTL ear board: firmware %s\n", BTL_EAR_VERSION);
     ear_send("BTLE", EAR_KEY_POWERS_MIC ? "ready (Oido speech model): hold the record key (GPIO 7) to talk"
                                          : "ready (Oido speech model): hold the record key (GPIO 7) or BOOT to talk");
+    ear_send("BTLI", BTL_EAR_VERSION);
 }
 
 // Utterance mode for the NeMo engine:''')
@@ -317,6 +402,7 @@ rep('''        int fed = 0;
             if (!armed) {  // key not held: ignore speech (old wiring: the segmenter keeps learning the room's noise)
                 if (seg.speech || n) tasr_seg_next(&seg);
                 hearing = 0;
+                if (g_updating) last_use = esp_timer_get_time();   // receiving an update: stay awake
                 if (!ptt && esp_timer_get_time() - last_use > (int64_t)EAR_DOZE_MIN * 60 * 1000000) {
                     ear_doze();
                     last_use = esp_timer_get_time();
@@ -336,11 +422,28 @@ rep('''            printf("\\r%s   [%.1f s audio, final text %.0f ms after the p
             ear_send("BTLV", text);
             armed = 0;
 ''')
+# The version the bridge's voice page compares with the install site's version.json (set by the build)
+ver = re.sub(r"[^0-9A-Za-z.\-]", "", os.environ.get("BTL_EAR_VERSION", "dev"))[:40] or "dev"
+s = s.replace("@@BTL_EAR_VERSION@@", ver)
 mic.write_text(s)
+
+# Flash layout with two app slots (updates over the air go into the spare one), the speech model and word
+# list at the same places as before. Picked by CONFIG_PARTITION_TABLE_CUSTOM_FILENAME in sdkconfig.ear.
+(root / "esp32/firmware/partitions_btl_ear.csv").write_text("""# BTL Ear: two 3 MB app slots, speech model, word list (16 MB flash, N16R8)
+# Name,   Type, SubType, Offset,   Size
+nvs,      data, nvs,     0x9000,   0x4000
+otadata,  data, ota,     0xd000,   0x2000
+phy_init, data, phy,     0xf000,   0x1000
+ota_0,    app,  ota_0,   0x10000,  0x300000
+ota_1,    app,  ota_1,   0x310000, 0x300000
+model,    data, 0x40,    0x610000, 0x850000
+lm,       data, 0x42,    0xE60000, 0x150000
+audio,    data, 0x41,    0xFB0000, 0x50000
+""")
 
 c = cm.read_text()
 if "esp_driver_uart" not in c:
-    c2 = c.replace("esp_driver_i2s", "esp_driver_i2s esp_driver_uart esp_driver_gpio esp_wifi esp_event esp_netif nvs_flash", 1)
+    c2 = c.replace("esp_driver_i2s", "esp_driver_i2s esp_driver_uart esp_driver_gpio esp_wifi esp_event esp_netif nvs_flash app_update", 1)
     if c2 == c:
         sys.exit("patch: CMakeLists REQUIRES not found")
     cm.write_text(c2)

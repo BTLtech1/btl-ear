@@ -62,7 +62,7 @@ rep('// Utterance mode for the NeMo engine:', r'''// ---- BTL ear board: push-to
 // 1: 3V3 -> record key -> INMP441 VDD, with a jumper from the mic side of the key (VDD) to GPIO 7. The mic only
 //    has power while the key is held (pressed = GPIO 7 HIGH, internal pull-down). BOOT alone records silence.
 // 0: the key goes between GPIO 7 and GND (pressed = LOW, internal pull-up) and the mic is always powered.
-#define EAR_KEY_POWERS_MIC 1
+#define EAR_KEY_POWERS_MIC 0   // for now the published build uses the simple wiring (key between GPIO 7 and GND)
 #define EAR_MIC_WARMUP_US 300000   // INMP441 start-up after power-on is about 85-260 ms: throw that audio away
 #define EAR_TX_GPIO 17
 typedef struct { uint8_t len; char d[250]; } ear_msg_t;

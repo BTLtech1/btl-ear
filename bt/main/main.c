@@ -3,7 +3,7 @@
 // over the air (ESP-NOW, no router needed) and over a wire (TX on GPIO 17).
 //
 // Wiring (ESP32-S3 N16R8 + INMP441): SCK GPIO 9, WS GPIO 10, SD GPIO 11, L/R and GND to GND. With
-// EAR_KEY_POWERS_MIC 1: 3V3 -> record key -> INMP441 VDD, and a jumper from the mic side of the key to GPIO 7,
+// EAR_KEY_POWERS_MIC 1: 3V3 -> record key -> INMP441 VDD, and a jumper from the mic side of the key to GPIO 12,
 // so the mic only has power while the key is held (a privacy cut-off in the wiring). Its clock lines are
 // stopped and held low while the key is up, so nothing powers it through them either.
 //
@@ -34,10 +34,10 @@
 #include "version.h"   // BTL_EAR_VERSION, written by the build
 
 #define EAR_PTT_GPIO 0        // BOOT
-#define EAR_KEY_GPIO 7        // record key
-// 1: the record key switches the mic's power (pressed = GPIO 7 HIGH, internal pull-down). BOOT alone records
-//    silence. 0: the key goes between GPIO 7 and GND (pressed = LOW) and the mic is always powered.
-#define EAR_KEY_POWERS_MIC 1
+#define EAR_KEY_GPIO 12       // record key
+// 1: the record key switches the mic's power (pressed = GPIO 12 HIGH, internal pull-down). BOOT alone records
+//    silence. 0: the key goes between GPIO 12 and GND (pressed = LOW) and the mic is always powered.
+#define EAR_KEY_POWERS_MIC 0   // for now: the simple wiring (key between GPIO 12 and GND)
 #define MIC_SCK 9
 #define MIC_WS 10
 #define MIC_SD 11
@@ -368,8 +368,8 @@ void app_main(void)
     ear_send("BTLI", BTL_EAR_VERSION);
     printf("BTL ear: free internal %u, PSRAM %u\n", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
            (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
-    printf(EAR_KEY_POWERS_MIC ? "BTL ear: hold the record key (GPIO 7) to talk, let go to finish\n"
-                              : "BTL ear: hold the record key (GPIO 7) or BOOT to talk, let go to finish\n");
+    printf(EAR_KEY_POWERS_MIC ? "BTL ear: hold the record key (GPIO 12) to talk, let go to finish\n"
+                              : "BTL ear: hold the record key (GPIO 12) or BOOT to talk, let go to finish\n");
 
     int recording = 0, n = 0;
     int64_t last_use = esp_timer_get_time(), mic_on_t = 0, rel_t = 0;

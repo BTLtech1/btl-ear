@@ -163,7 +163,10 @@ static int ear_now_send_wait(const uint8_t *mac, const void *d, int len)
 {
     g_sent = 0; g_sent_ok = 0;
     if (esp_now_send(mac, d, len) != ESP_OK) return 0;
-    for (int t = 0; t < 30 && !g_sent; t++) vTaskDelay(pdMS_TO_TICKS(5));
+    // up to 150 ms for the radio's answer (not vTaskDelay(pdMS_TO_TICKS(5)): at 100 ticks a second that is 0 ticks,
+    // so the wait ended at once, every send looked lost, and the ear searched for the bridge after every message)
+    const int64_t until = esp_timer_get_time() + 150000;
+    while (!g_sent && esp_timer_get_time() < until) vTaskDelay(1);
     return g_sent_ok;
 }
 static void ear_find_bridge(void)

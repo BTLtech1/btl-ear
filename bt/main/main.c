@@ -55,7 +55,7 @@
 #define WS_LRCK 14
 #define WS_DIN 15             // ES7210 -> ESP32
 #define WS_EXPANDER 0x20      // TCA9555: P1.0 speaker amp enable, P1.1-P1.3 the three keys (pressed = low)
-#define WS_MIC_GAIN_DB 30.0f
+#define WS_MIC_GAIN_DB 36.0f      // at 30 dB normal speech peaked near 4000 of 32767; the chip goes to 37.5
 #define EAR_MIC_WARMUP_US 0
 #else
 #define EAR_KEY_GPIO 12       // record key
@@ -299,7 +299,10 @@ static int ear_now_send_wait(const uint8_t *mac, const void *d, int len)
 {
     g_sent = 0; g_sent_ok = 0;
     if (esp_now_send(mac, d, len) != ESP_OK) return 0;
-    for (int t = 0; t < 30 && !g_sent; t++) vTaskDelay(pdMS_TO_TICKS(5));
+    // up to 150 ms for the radio's answer (not vTaskDelay(pdMS_TO_TICKS(5)): at 100 ticks a second that is 0 ticks,
+    // so the wait ended at once, every send looked lost, and the ear searched for the bridge after every message)
+    const int64_t until = esp_timer_get_time() + 150000;
+    while (!g_sent && esp_timer_get_time() < until) vTaskDelay(1);
     return g_sent_ok;
 }
 static void ear_find_bridge(void)
@@ -501,8 +504,13 @@ void app_main(void)
     ear_send("BTLI", BTL_EAR_VERSION);
     printf("BTL ear: free internal %u, PSRAM %u\n", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
            (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+#if EAR_BOARD_WS
+    printf("BTL ear: Waveshare audio board edition: hold K1, K2, K3 or BOOT to talk, let go to finish\n");
+#else
+    printf("BTL ear: plain-wiring edition (INMP441 mic; on a Waveshare audio board install the Waveshare edition instead)\n");
     printf(EAR_KEY_POWERS_MIC ? "BTL ear: hold the record key (GPIO 12) to talk, let go to finish\n"
                               : "BTL ear: hold the record key (GPIO 12) or BOOT to talk, let go to finish\n");
+#endif
 
     int recording = 0, n = 0;
     int64_t last_use = esp_timer_get_time(), mic_on_t = 0, rel_t = 0;

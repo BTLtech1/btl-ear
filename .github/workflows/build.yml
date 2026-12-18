@@ -79,14 +79,72 @@ jobs:
           cp web/index.html site/index.html
           ls -la site site/firmware
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: site-oido
+          path: site
+
+  # The BabyTalk edition (MIT code, NVIDIA Citrinet-256 model under CC-BY-4.0), published under /babytalk/
+  babytalk:
+    runs-on: ubuntu-latest
+    container: espressif/idf:v5.5.1
+    defaults:
+      run:
+        shell: bash
+    env:
+      BABYTALK_SHA: 25c9a73b1d54a48b649b781572ac37fdad761d80
+    steps:
+      - uses: actions/checkout@v4
+      - name: Get BabyTalk at a fixed version, and build
+        run: |
+          git config --global --add safe.directory '*'
+          VERSION="bt-$(date -u +%Y.%m.%d)-${GITHUB_SHA::7}"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          git clone -q https://github.com/tlack/babytalk "$RUNNER_TEMP/babytalk" && git -C "$RUNNER_TEMP/babytalk" checkout -q "$BABYTALK_SHA"
+          echo "#define BTL_EAR_VERSION \"$VERSION\"" > bt/main/version.h
+          . "$IDF_PATH/export.sh" > /dev/null
+          cd bt && BABYTALK_DIR="$RUNNER_TEMP/babytalk" idf.py build
+      - name: Assemble the BabyTalk install page
+        run: |
+          . "$IDF_PATH/export.sh" > /dev/null
+          B=bt/build
+          mkdir -p site/babytalk/firmware
+          esptool.py --chip esp32s3 merge_bin -o full.bin --flash_mode keep --flash_size 16MB --flash_freq 80m \
+            0x0 $B/bootloader/bootloader.bin 0x8000 $B/partition_table/partition-table.bin 0x10000 $B/btl_ear_bt.bin
+          python3 - <<'PY'
+          d = open("full.bin", "rb").read()
+          b = len(d)
+          while b and d[b - 1] == 0xFF: b -= 1
+          p = d[:b] + b"\xff" * ((-b) % 4096)
+          open("site/babytalk/firmware/btl-ear-bt-1-program.bin", "wb").write(p)
+          PY
+          cp "$RUNNER_TEMP/babytalk/models/citrinet256_int8.mmrt" site/babytalk/firmware/btl-ear-bt-2-model.bin
+          cp $B/btl_ear_bt.bin site/babytalk/firmware/btl-ear-app.bin   # what the bridge sends for an update
+          sed "s/__VERSION__/${VERSION}/" web/babytalk/manifest.json > site/babytalk/manifest.json
+          echo "{\"version\":\"$VERSION\"}" > site/babytalk/version.json
+          cp web/babytalk/index.html site/babytalk/index.html
+          ls -la site/babytalk site/babytalk/firmware
+      - uses: actions/upload-artifact@v4
+        with:
+          name: site-babytalk
+          path: site
+
+  publish:
+    if: github.ref == 'refs/heads/main'
+    needs: [build, babytalk]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: parts
+      - run: mkdir site && cp -r parts/site-oido/. site/ && cp -r parts/site-babytalk/. site/ && ls -R site | head -30
       - uses: actions/upload-pages-artifact@v3
-        if: github.ref == 'refs/heads/main'
         with:
           path: site
 
   deploy:
     if: github.ref == 'refs/heads/main'
-    needs: build
+    needs: publish
     runs-on: ubuntu-latest
     environment:
       name: github-pages

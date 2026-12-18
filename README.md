@@ -9,6 +9,10 @@ on the label size set on its voice page.
 
 Personal and hobby use only: the speech model inside is non-commercial. See [Licence](#licence).
 
+**Test edition: [BabyTalk](https://btltech1.github.io/btl-ear/babytalk/)** ([bt/](bt/)). Same wiring and
+features, but a different speech engine: [BabyTalk](https://github.com/tlack/babytalk) (MIT) with NVIDIA's
+Citrinet-256 model (CC-BY-4.0), which allow commercial use with credit. Switching editions takes a USB install.
+
 ## What you need
 
 | Part | Notes |

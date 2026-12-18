@@ -15,12 +15,12 @@ Personal and hobby use only: the speech model inside is non-commercial. See [Lic
 | --- | --- |
 | ESP32-S3 board, N16R8 | 16 MB flash, 8 MB PSRAM. Smaller boards don't fit the speech model. |
 | INMP441 microphone | VDD to 3V3, GND and L/R to GND, SCK to GPIO 9, WS to GPIO 10, SD to GPIO 11 |
-| Record key | Any button or keyboard switch between GPIO 7 and GND. The board's BOOT button works too. |
+| Record key | Any button or keyboard switch between GPIO 12 and GND. The board's BOOT button works too. |
 | A BTL Print Bridge | Version 1.25.0 or newer, with a label printer. |
 
 The ear only listens while the key is held. Coming later: an optional wiring where the key also switches the
 microphone's power, so it physically can't hear while the key is up (`EAR_KEY_POWERS_MIC 1` in
-[ear/patch.py](ear/patch.py): 3V3 to the key, the key's other side to the mic's VDD and to GPIO 7).
+[ear/patch.py](ear/patch.py): 3V3 to the key, the key's other side to the mic's VDD and to GPIO 12).
 
 Use a good USB charger: a weak laptop port can brown the board out when its radio starts.
 

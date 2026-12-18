@@ -1,9 +1,9 @@
 """Turns Oido's live-microphone firmware into the BTL "ear board":
-- hold the record key (GPIO 7) to talk, let go to finish (no always-on listening). With EAR_KEY_POWERS_MIC 1
+- hold the record key (GPIO 12) to talk, let go to finish (no always-on listening). With EAR_KEY_POWERS_MIC 1
   (the default) the key also switches the microphone's power: 3V3 -> key -> INMP441 VDD, and a jumper from
-  the mic side of the key to GPIO 7. While the key is up the mic has no power and its clocks are stopped,
+  the mic side of the key to GPIO 12. While the key is up the mic has no power and its clocks are stopped,
   so it cannot hear anything (a hardware privacy cut-off). BOOT alone then records silence.
-  With EAR_KEY_POWERS_MIC 0 the key goes between GPIO 7 and GND, and BOOT works as a record key too;
+  With EAR_KEY_POWERS_MIC 0 the key goes between GPIO 12 and GND, and BOOT works as a record key too;
 - each result is sent to the bridge over the air (ESP-NOW, board to board: no router or password) and
   also over a wire (TX on GPIO 17 at 115200 baud): "BTLL" (listening), "BTLV <text>" (what it heard),
   "BTLE <status>". Over the air it finds the bridge by calling "BTLH" on each channel until it answers "BTLA".
@@ -58,11 +58,11 @@ rep('#include "driver/i2s_std.h"\n', '#include "driver/i2s_std.h"\n#include "dri
 
 rep('// Utterance mode for the NeMo engine:', r'''// ---- BTL ear board: push-to-talk on the record key, results to the bridge over the air (ESP-NOW) and over UART1
 #define EAR_PTT_GPIO 0    // the board's BOOT button
-#define EAR_KEY_GPIO 7    // record key
-// 1: 3V3 -> record key -> INMP441 VDD, with a jumper from the mic side of the key (VDD) to GPIO 7. The mic only
-//    has power while the key is held (pressed = GPIO 7 HIGH, internal pull-down). BOOT alone records silence.
-// 0: the key goes between GPIO 7 and GND (pressed = LOW, internal pull-up) and the mic is always powered.
-#define EAR_KEY_POWERS_MIC 0   // for now the published build uses the simple wiring (key between GPIO 7 and GND)
+#define EAR_KEY_GPIO 12    // record key
+// 1: 3V3 -> record key -> INMP441 VDD, with a jumper from the mic side of the key (VDD) to GPIO 12. The mic only
+//    has power while the key is held (pressed = GPIO 12 HIGH, internal pull-down). BOOT alone records silence.
+// 0: the key goes between GPIO 12 and GND (pressed = LOW, internal pull-up) and the mic is always powered.
+#define EAR_KEY_POWERS_MIC 0   // for now the published build uses the simple wiring (key between GPIO 12 and GND)
 #define EAR_MIC_WARMUP_US 300000   // INMP441 start-up after power-on is about 85-260 ms: throw that audio away
 #define EAR_TX_GPIO 17
 typedef struct { uint8_t len; char d[250]; } ear_msg_t;
@@ -304,8 +304,8 @@ static void ear_mic_power(int on)
 static void ear_doze(void)
 {
     const int radio = g_earq != NULL;
-    printf("BTL ear board: dozing to save power; hold the record key (GPIO 7) to wake and talk\n");
-    if (radio) { ear_send("BTLE", "dozing: hold the record key (GPIO 7) to wake and talk"); vTaskDelay(pdMS_TO_TICKS(400)); esp_wifi_stop(); }
+    printf("BTL ear board: dozing to save power; hold the record key (GPIO 12) to wake and talk\n");
+    if (radio) { ear_send("BTLE", "dozing: hold the record key (GPIO 12) to wake and talk"); vTaskDelay(pdMS_TO_TICKS(400)); esp_wifi_stop(); }
     uart_wait_tx_done(UART_NUM_1, pdMS_TO_TICKS(200));
     gpio_wakeup_enable(EAR_PTT_GPIO, GPIO_INTR_LOW_LEVEL);
     gpio_wakeup_enable(EAR_KEY_GPIO, EAR_KEY_WAKE);
@@ -347,8 +347,8 @@ static void ear_init(void)
     ear_radio_start();
     esp_ota_mark_app_valid_cancel_rollback();   // this version starts fine: keep it (after an update, else the old one comes back)
     printf("BTL ear board: firmware %s\n", BTL_EAR_VERSION);
-    ear_send("BTLE", EAR_KEY_POWERS_MIC ? "ready (Oido speech model): hold the record key (GPIO 7) to talk"
-                                         : "ready (Oido speech model): hold the record key (GPIO 7) or BOOT to talk");
+    ear_send("BTLE", EAR_KEY_POWERS_MIC ? "ready (Oido speech model): hold the record key (GPIO 12) to talk"
+                                         : "ready (Oido speech model): hold the record key (GPIO 12) or BOOT to talk");
     ear_send("BTLI", BTL_EAR_VERSION);
 }
 
@@ -361,8 +361,8 @@ rep('''        int fed = 0;
 ''', '''        int fed = 0, armed = 0, was_ptt = 0;
         int64_t rel_t = 0, last_use = esp_timer_get_time(), mic_on_t = 0;
         ear_init();
-        printf(EAR_KEY_POWERS_MIC ? "BTL ear board: hold the record key (GPIO 7) to talk, let go to finish (the key powers the mic, so BOOT alone records silence)\\n"
-                                  : "BTL ear board: hold the record key (GPIO 7) or BOOT to talk, let go to finish\\n");
+        printf(EAR_KEY_POWERS_MIC ? "BTL ear board: hold the record key (GPIO 12) to talk, let go to finish (the key powers the mic, so BOOT alone records silence)\\n"
+                                  : "BTL ear board: hold the record key (GPIO 12) or BOOT to talk, let go to finish\\n");
         for (;;) {
             // a timeout, so key presses and the doze timer are still seen while no audio comes in (mic off)
             size_t got = xStreamBufferReceive(g_ring, in, sizeof(in), pdMS_TO_TICKS(50));

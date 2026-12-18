@@ -19,6 +19,8 @@ CONFIG_ESP32S3_DATA_CACHE_LINE_64B=y
 CONFIG_ESP32S3_INSTRUCTION_CACHE_32KB=y
 # console on the native USB port
 CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+# the speech engine needs a deep stack (BabyTalk runs it in a 12 KB task; the default main task has 3.5 KB)
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=16384
 # a transcription keeps a core busy for a second or so
 CONFIG_ESP_TASK_WDT_EN=n
 # radio: ESP-NOW only, small buffers, low power (fewer brownouts on weak USB ports)

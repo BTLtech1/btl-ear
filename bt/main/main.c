@@ -413,7 +413,7 @@ void app_main(void)
                 ear_send("BTLV", "");
                 continue;
             }
-            stt_result_t r;
+            static stt_result_t r;   // 1 KB of text: kept off the stack
             const int64_t t0 = esp_timer_get_time();
             const int err = stt_engine_run(pcm, n, &r);
             const int ms = (int)((esp_timer_get_time() - t0) / 1000);

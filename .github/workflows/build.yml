@@ -25,6 +25,10 @@ jobs:
         shell: bash
     env:
       OIDO_SHA: c8d60325ba8bffd4bad65a9ac63c713ee64d1aae
+      # The two model files come from Oído's 3 Nov 2026 release, which published them under CC-BY-SA-4.0 (speech model)
+      # and CC-BY-4.0 (language model). Lokutor's later licence file says copies released before the change keep those
+      # licences. They are byte-identical to the files at OIDO_SHA (the build checks).
+      OIDO_MODEL_SHA: b5c8cd036d9c615dd3190add145482f0a28bebd4
     steps:
       - uses: actions/checkout@v4
 
@@ -36,6 +40,12 @@ jobs:
           git config --global --add safe.directory '*'
           mkdir oido && cd oido && git init -q && git remote add origin https://github.com/lokutor-ai/oido
           git fetch -q --depth 1 origin "$OIDO_SHA" && git checkout -q FETCH_HEAD
+          git fetch -q --depth 1 origin "$OIDO_MODEL_SHA"
+          for f in models/oido_v2a.tnm models/oido_v2.tlm; do
+            old=$(git rev-parse "$OIDO_MODEL_SHA:$f"); new=$(git rev-parse "$OIDO_SHA:$f")
+            [ "$old" = "$new" ] || { echo "$f differs from the 3 Nov release: check its licence before building"; exit 1; }
+            git show "$OIDO_MODEL_SHA:$f" > "$f"
+          done
           ls -la models/oido_v2a.tnm models/oido_v2.tlm
 
       - name: Apply the ear changes and build

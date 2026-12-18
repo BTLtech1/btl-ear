@@ -7,12 +7,15 @@
 - each result is sent to the bridge over the air (ESP-NOW, board to board: no router or password) and
   also over a wire (TX on GPIO 17 at 115200 baud): "BTLL" (listening), "BTLV <text>" (what it heard),
   "BTLE <status>". Over the air it finds the bridge by calling "BTLH" on each channel until it answers "BTLA".
+With EAR_BOARD=waveshare-audio in the environment it builds for the Waveshare ESP32-S3-AUDIO-Board instead: its own two
+mics (through an ES7210 chip), its keys K1-K3 (on a TCA9555 expander) and BOOT. Nothing to wire, no doze, no wire output.
 Run from the root of an Oido checkout (lokutor-ai/oido). Changes are kept small on purpose."""
 import sys, pathlib, os, re
 root = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else ".")
 mic = root / "esp32/firmware/main/mic.c"
 cm = root / "esp32/firmware/main/CMakeLists.txt"
 s = mic.read_text()
+WS = os.environ.get("EAR_BOARD", "") == "waveshare-audio"
 
 def rep(a, b):
     global s
@@ -54,7 +57,7 @@ rep('''    for (;;) {
         if (i2s_channel_read(g_rx, raw, sizeof(raw), &got, pdMS_TO_TICKS(50)) != ESP_OK || !got) continue;
 ''')
 
-rep('#include "driver/i2s_std.h"\n', '#include "driver/i2s_std.h"\n#include "driver/gpio.h"\n#include "driver/uart.h"\n#include "esp_wifi.h"\n#include "esp_now.h"\n#include "esp_event.h"\n#include "esp_netif.h"\n#include "nvs_flash.h"\n#include "freertos/queue.h"\n#include "esp_sleep.h"\n#include "esp_ota_ops.h"\n#include <string.h>\n')
+rep('#include "driver/i2s_std.h"\n', '#include "driver/i2s_std.h"\n#include "driver/gpio.h"\n#include "driver/uart.h"\n#include "esp_wifi.h"\n#include "esp_now.h"\n#include "esp_event.h"\n#include "esp_netif.h"\n#include "nvs_flash.h"\n#include "freertos/queue.h"\n#include "esp_sleep.h"\n#include "esp_ota_ops.h"\n#include "esp_app_desc.h"\n#include <string.h>\n')
 
 rep('// Utterance mode for the NeMo engine:', r'''// ---- BTL ear board: push-to-talk on the record key, results to the bridge over the air (ESP-NOW) and over UART1
 #define EAR_PTT_GPIO 0    // the board's BOOT button
@@ -121,6 +124,10 @@ static void ear_upd_task(void *arg)
         } else if (t == 'D' && h && m.len > 8) {
             uint32_t off; memcpy(&off, m.d + 4, 4);
             const int n = m.len - 8;
+            if (off == 0 && n >= 112 && strncmp((const char *)m.d + 8 + 80, esp_app_get_description()->project_name, 32)) {
+                ear_upd_reply("BTLX", 0, "that update is for another kind of ear");   // the app's project name differs
+                esp_ota_abort(h); h = 0; g_updating = 0; continue;
+            }
             if (off == next && next + n <= size) {
                 esp_err_t e = esp_ota_write(h, m.d + 8, n);
                 if (e != ESP_OK) { ear_upd_reply("BTLX", 0, esp_err_to_name(e)); esp_ota_abort(h); h = 0; g_updating = 0; continue; }
@@ -425,6 +432,116 @@ rep('''            printf("\\r%s   [%.1f s audio, final text %.0f ms after the p
             ear_send("BTLV", text);
             armed = 0;
 ''')
+if WS:
+    rep('#include "esp_app_desc.h"\n', '#include "esp_app_desc.h"\n#include "driver/i2c_master.h"\n#include "esp_codec_dev.h"\n#include "esp_codec_dev_defaults.h"\n')
+    # the mic chip: ES7210 on I2C (SDA 11, SCL 10), I2S MCLK 12, BCLK 13, LRCK 14, data in 15; keys on a TCA9555 at 0x20
+    rep('static volatile int g_cap_idle = 0;   // the capture task has seen g_mic_on == 0 and is not reading\n', '''static volatile int g_cap_idle = 0;   // the capture task has seen g_mic_on == 0 and is not reading
+#define WS_MIC_GAIN_DB 36.0f   // the ES7210's gain (BabyTalk's Waveshare edition uses the same)
+static i2c_master_bus_handle_t g_i2c;
+static i2c_master_dev_handle_t g_exp;
+static esp_codec_dev_handle_t g_mic;
+static int g_mic_err;   // the microphone chip didn't start
+static int exp_write(uint8_t reg, uint8_t v) { uint8_t b[2] = {reg, v}; return i2c_master_transmit(g_exp, b, 2, 50); }
+static void ws_mic_start(void)
+{
+    i2c_master_bus_config_t bc = {.i2c_port = I2C_NUM_0, .sda_io_num = 11, .scl_io_num = 10,
+                                  .clk_source = I2C_CLK_SRC_DEFAULT, .glitch_ignore_cnt = 7, .flags.enable_internal_pullup = true};
+    ESP_ERROR_CHECK(i2c_new_master_bus(&bc, &g_i2c));
+    i2c_device_config_t dc = {.dev_addr_length = I2C_ADDR_BIT_LEN_7, .device_address = 0x20, .scl_speed_hz = 100000};
+    ESP_ERROR_CHECK(i2c_master_bus_add_device(g_i2c, &dc, &g_exp));
+    exp_write(0x03, 0xFE);   // port 1: P1.0 (speaker amp) an output, low = off; the keys stay inputs
+    exp_write(0x07, 0xFE);
+    i2s_chan_config_t cc = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
+    cc.dma_desc_num = 8;
+    cc.dma_frame_num = 320;
+    ESP_ERROR_CHECK(i2s_new_channel(&cc, NULL, &g_rx));
+    i2s_std_config_t sc = {
+        .clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(16000),
+        .slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO),
+        .gpio_cfg = {.mclk = 12, .bclk = 13, .ws = 14, .dout = I2S_GPIO_UNUSED, .din = 15},
+    };
+    ESP_ERROR_CHECK(i2s_channel_init_std_mode(g_rx, &sc));
+    audio_codec_i2s_cfg_t ic = {.port = I2S_NUM_0, .rx_handle = g_rx, .tx_handle = NULL};
+    const audio_codec_data_if_t *data_if = audio_codec_new_i2s_data(&ic);
+    audio_codec_i2c_cfg_t cc2 = {.port = I2C_NUM_0, .addr = ES7210_CODEC_DEFAULT_ADDR, .bus_handle = g_i2c};
+    const audio_codec_ctrl_if_t *ctrl_if = audio_codec_new_i2c_ctrl(&cc2);
+    es7210_codec_cfg_t ec = {.ctrl_if = ctrl_if, .mic_selected = ES7210_SEL_MIC1 | ES7210_SEL_MIC2};
+    const audio_codec_if_t *codec_if = ctrl_if ? es7210_codec_new(&ec) : NULL;
+    esp_codec_dev_cfg_t dv = {.dev_type = ESP_CODEC_DEV_TYPE_IN, .codec_if = codec_if, .data_if = data_if};
+    g_mic = (codec_if && data_if) ? esp_codec_dev_new(&dv) : NULL;
+    int rc = -1;
+    esp_codec_dev_sample_info_t fs = {.sample_rate = 16000, .channel = 2, .bits_per_sample = 16};
+    for (int i = 0; i < 5 && g_mic && rc != ESP_CODEC_DEV_OK; i++) {   // the chip can be slow to start from cold
+        rc = esp_codec_dev_open(g_mic, &fs);
+        if (rc != ESP_CODEC_DEV_OK) vTaskDelay(pdMS_TO_TICKS(200));
+    }
+    if (rc == ESP_CODEC_DEV_OK) esp_codec_dev_set_in_gain(g_mic, WS_MIC_GAIN_DB);
+    else { g_mic_err = 1; g_mic = NULL; printf("BTL ear board: the microphone chip (ES7210) didn't start\\n"); }
+}
+''')
+    # capture: the two mics averaged instead of the INMP441's 24-bit samples
+    rep('''        if (i2s_channel_read(g_rx, raw, sizeof(raw), &got, pdMS_TO_TICKS(50)) != ESP_OK || !got) continue;
+        int n = got / 4;
+        for (int i = 0; i < n; i++) {  // 24-bit left-justified -> 16-bit with DC removal
+            float x = (float)(raw[i] >> 8) / 256.0f;
+''', '''        static int16_t st[2 * 320];
+        (void)got; (void)raw;
+        if (!g_mic || esp_codec_dev_read(g_mic, st, sizeof st) != ESP_CODEC_DEV_OK) { vTaskDelay(pdMS_TO_TICKS(20)); continue; }
+        int n = 320;
+        for (int i = 0; i < n; i++) {  // the two mics averaged, with DC removal
+            float x = 0.5f * ((float)st[2 * i] + (float)st[2 * i + 1]);
+''')
+    rep('''    ESP_ERROR_CHECK(i2s_new_channel(&cc, NULL, &g_rx));
+    i2s_std_config_t sc = {
+        .clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(16000),
+        .slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_32BIT, I2S_SLOT_MODE_MONO),
+        .gpio_cfg = {.mclk = I2S_GPIO_UNUSED, .bclk = CONFIG_TASR_I2S_BCLK, .ws = CONFIG_TASR_I2S_WS,
+                     .dout = I2S_GPIO_UNUSED, .din = CONFIG_TASR_I2S_DIN},
+    };
+    sc.slot_cfg.slot_mask = I2S_STD_SLOT_LEFT;  // INMP441 with L/R tied to GND
+    ESP_ERROR_CHECK(i2s_channel_init_std_mode(g_rx, &sc));
+    ESP_ERROR_CHECK(i2s_channel_enable(g_rx));
+''', '''    (void)cc;
+    ws_mic_start();
+''')
+    # keys: K1-K3 on the expander (pressed = low), read at most every 15 ms
+    rep('''#if EAR_KEY_POWERS_MIC
+static int ear_key(void) { return gpio_get_level(EAR_KEY_GPIO) == 1; }
+#define EAR_KEY_WAKE GPIO_INTR_HIGH_LEVEL
+#else
+static int ear_key(void) { return gpio_get_level(EAR_KEY_GPIO) == 0; }
+#define EAR_KEY_WAKE GPIO_INTR_LOW_LEVEL
+#endif''', '''static int ear_key(void)   // any of K1-K3
+{
+    static int64_t at;
+    static int last;
+    const int64_t now = esp_timer_get_time();
+    if (now - at < 15000) return last;
+    at = now;
+    uint8_t reg = 0x01, v = 0xFF;   // input port 1: P1.1-P1.3
+    if (i2c_master_transmit_receive(g_exp, &reg, 1, &v, 1, 50) == ESP_OK) last = (v & 0x0E) != 0x0E;
+    return last;
+}
+#define EAR_KEY_WAKE GPIO_INTR_LOW_LEVEL''')
+    # no record-key pin, no wire, no doze (its keys can't wake it)
+    rep('''    gpio_config_t k = {.pin_bit_mask = 1ULL << EAR_KEY_GPIO, .mode = GPIO_MODE_INPUT,''', '''#if 0
+    gpio_config_t k = {.pin_bit_mask = 1ULL << EAR_KEY_GPIO, .mode = GPIO_MODE_INPUT,''')
+    rep('''    uart_set_pin(UART_NUM_1, EAR_TX_GPIO, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
+''', '''    uart_set_pin(UART_NUM_1, EAR_TX_GPIO, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
+#endif
+''')
+    rep('''    line[n++] = '\\n';
+    uart_write_bytes(UART_NUM_1, line, n);''', '''    (void)n;''')
+    rep('''    uart_wait_tx_done(UART_NUM_1, pdMS_TO_TICKS(200));
+''', '')
+    rep('''                if (!ptt && esp_timer_get_time() - last_use > (int64_t)EAR_DOZE_MIN''', '''                if (0 && !ptt && esp_timer_get_time() - last_use > (int64_t)EAR_DOZE_MIN''')
+    rep('''    ear_send("BTLE", EAR_KEY_POWERS_MIC ? "ready (Oido speech model): hold the record key (GPIO 12) to talk"
+                                         : "ready (Oido speech model): hold the record key (GPIO 12) or BOOT to talk");''',
+        '''    ear_send("BTLE", g_mic_err ? "the board's microphone chip didn't start: unplug it for a few seconds and plug it back in"
+                               : "ready (Oido speech model, Waveshare audio board): hold any of its keys to talk");''')
+    rep('''        printf(EAR_KEY_POWERS_MIC ? "BTL ear board: hold the record key (GPIO 12) to talk, let go to finish (the key powers the mic, so BOOT alone records silence)\\n"
+                                  : "BTL ear board: hold the record key (GPIO 12) or BOOT to talk, let go to finish\\n");''',
+        '''        printf("BTL ear board (Waveshare audio board): hold K1, K2, K3 or BOOT to talk, let go to finish\\n");''')
 # The version the bridge's voice page compares with the install site's version.json (set by the build)
 ver = re.sub(r"[^0-9A-Za-z.\-]", "", os.environ.get("BTL_EAR_VERSION", "dev"))[:40] or "dev"
 s = s.replace("@@BTL_EAR_VERSION@@", ver)
@@ -446,8 +563,16 @@ audio,    data, 0x41,    0xFB0000, 0x50000
 
 c = cm.read_text()
 if "esp_driver_uart" not in c:
-    c2 = c.replace("esp_driver_i2s", "esp_driver_i2s esp_driver_uart esp_driver_gpio esp_wifi esp_event esp_netif nvs_flash app_update", 1)
+    c2 = c.replace("esp_driver_i2s", "esp_driver_i2s esp_driver_uart esp_driver_gpio esp_wifi esp_event esp_netif nvs_flash app_update" +
+                   (" esp_driver_i2c" if WS else ""), 1)
     if c2 == c:
         sys.exit("patch: CMakeLists REQUIRES not found")
     cm.write_text(c2)
-print("ear patch applied")
+if WS:
+    (root / "esp32/firmware/main/idf_component.yml").write_text('dependencies:\n  espressif/esp_codec_dev: "^1.6.2"\n')
+    top = root / "esp32/firmware/CMakeLists.txt"
+    t = top.read_text()
+    if "project(tinyasr_fw)" not in t:
+        sys.exit("patch: project() not found")
+    top.write_text(t.replace("project(tinyasr_fw)", "project(tinyasr_fw_ws)"))
+print("ear patch applied" + (" (Waveshare audio board)" if WS else ""))

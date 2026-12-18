@@ -1,0 +1,24 @@
+{
+  "name": "BTL Ear for the Waveshare ESP32-S3-AUDIO-Board",
+  "version": "__VERSION__",
+  "new_install_prompt_erase": true,
+  "builds": [
+    {
+      "chipFamily": "ESP32-S3",
+      "parts": [
+        {
+          "path": "firmware/btl-ear-ws-1-program.bin",
+          "offset": 0
+        },
+        {
+          "path": "firmware/btl-ear-2-model.bin",
+          "offset": 6356992
+        },
+        {
+          "path": "firmware/btl-ear-3-words.bin",
+          "offset": 15073280
+        }
+      ]
+    }
+  ]
+}

@@ -51,10 +51,13 @@ jobs:
       - name: Apply the ear changes and build
         run: |
           . "$IDF_PATH/export.sh" > /dev/null
+          cp -r oido oido-ws
           python3 ear/patch.py oido
-          cp ear/sdkconfig.ear oido/esp32/firmware/
-          cd oido/esp32/firmware
-          idf.py -B build -D SDKCONFIG=sdkconfig_ear -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.nemo4;sdkconfig.mic;sdkconfig.ear" -D TASR_2C=0 build
+          BTL_EAR_VERSION="ws-$BTL_EAR_VERSION" EAR_BOARD=waveshare-audio python3 ear/patch.py oido-ws
+          for d in oido oido-ws; do
+            cp ear/sdkconfig.ear $d/esp32/firmware/
+            (cd $d/esp32/firmware && idf.py -B build -D SDKCONFIG=sdkconfig_ear -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.nemo4;sdkconfig.mic;sdkconfig.ear" -D TASR_2C=0 build)
+          done
 
       - name: Assemble the install page
         run: |
@@ -84,8 +87,20 @@ jobs:
           PY
           VERSION="$BTL_EAR_VERSION"
           cp $B/tinyasr_fw.bin site/firmware/btl-ear-app.bin   # the program alone: what the bridge sends for an update
+          # the Waveshare audio board edition: its own program, the same model and word list
+          W=oido-ws/esp32/firmware/build
+          esptool.py --chip esp32s3 merge_bin -o out/full-ws.bin --flash_mode keep --flash_size 16MB --flash_freq 80m \
+            0x0 $W/bootloader/bootloader.bin 0x8000 $W/partition_table/partition-table.bin 0x10000 $W/tinyasr_fw_ws.bin
+          python3 - <<'PY'
+          d = open("out/full-ws.bin", "rb").read()
+          b = len(d)
+          while b and d[b - 1] == 0xFF: b -= 1
+          open("site/firmware/btl-ear-ws-1-program.bin", "wb").write(d[:b] + b"\xff" * ((-b) % 4096))
+          PY
+          cp $W/tinyasr_fw_ws.bin site/firmware/btl-ear-ws-app.bin
           sed "s/__VERSION__/${VERSION}/" web/manifest.json > site/manifest.json
-          echo "{\"version\":\"$VERSION\"}" > site/version.json
+          sed "s/__VERSION__/ws-${VERSION}/" web/manifest-waveshare.json > site/manifest-waveshare.json
+          echo "{\"version\":\"$VERSION\",\"ws\":\"ws-$VERSION\"}" > site/version.json
           cp web/index.html site/index.html
           ls -la site site/firmware
 

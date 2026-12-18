@@ -96,6 +96,19 @@
   </table>
   <p class="note">Power it from a good USB charger. A weak laptop port can brown it out when the radio starts.</p>
 
+  <h2>Or: the Waveshare ESP32-S3-AUDIO-Board</h2>
+  <p>This round smart-speaker board already has two microphones and three keys, so there is nothing to wire.
+    Install this version on it instead (same steps as above, and say yes to erasing), then pair it the same way.
+    Hold K1, K2, K3 or BOOT to talk. It stays awake (its keys can't wake it from a doze), and it talks to the
+    bridge over the air only.</p>
+  <div class="card">
+    <esp-web-install-button manifest="manifest-waveshare.json">
+      <button slot="activate">Install BTL Ear on the Waveshare audio board</button>
+      <span slot="unsupported">This browser can't install it. Use Chrome or Edge on a computer.</span>
+      <span slot="not-allowed">Open this page over https to install.</span>
+    </esp-web-install-button>
+  </div>
+
   <h2>Licence</h2>
   <p>The ear is built on <a href="https://github.com/lokutor-ai/oido">Oído</a> by Lokutor. The code is GPL-3.0. The speech
     model files inside are the copies Lokutor released on 3 Nov 2026: <b>oido_v2a.tnm, Oído model by Lokutor (lokutor.com),

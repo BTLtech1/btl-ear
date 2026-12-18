@@ -1,3 +1,4 @@
 dependencies:
   idf: ">=5.3"
   espressif/esp-dsp: "*"
+  espressif/esp_codec_dev: "^1.6.2"   # the Waveshare audio board's ES7210 microphone chip

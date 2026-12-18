@@ -1,0 +1,20 @@
+{
+  "name": "BTL Ear (BabyTalk) for the Waveshare ESP32-S3-AUDIO-Board",
+  "version": "__VERSION__",
+  "new_install_prompt_erase": true,
+  "builds": [
+    {
+      "chipFamily": "ESP32-S3",
+      "parts": [
+        {
+          "path": "firmware/btl-ear-btws-1-program.bin",
+          "offset": 0
+        },
+        {
+          "path": "firmware/btl-ear-bt-2-model.bin",
+          "offset": 4259840
+        }
+      ]
+    }
+  ]
+}

@@ -104,6 +104,9 @@ jobs:
           echo "#define BTL_EAR_VERSION \"$VERSION\"" > bt/main/version.h
           . "$IDF_PATH/export.sh" > /dev/null
           cd bt && BABYTALK_DIR="$RUNNER_TEMP/babytalk" idf.py build
+          # the same, for the Waveshare ESP32-S3-AUDIO-Board (its own mics and keys)
+          echo "#define BTL_EAR_VERSION \"btws-${VERSION#bt-}\"" > main/version.h
+          EAR_BOARD=waveshare-audio BABYTALK_DIR="$RUNNER_TEMP/babytalk" idf.py -B build-ws -D SDKCONFIG=build-ws/sdkconfig build
       - name: Assemble the BabyTalk install page
         run: |
           . "$IDF_PATH/export.sh" > /dev/null
@@ -120,8 +123,20 @@ jobs:
           PY
           cp "$RUNNER_TEMP/babytalk/models/citrinet256_int8.mmrt" site/babytalk/firmware/btl-ear-bt-2-model.bin
           cp $B/btl_ear_bt.bin site/babytalk/firmware/btl-ear-app.bin   # what the bridge sends for an update
+          W=bt/build-ws
+          esptool.py --chip esp32s3 merge_bin -o full-ws.bin --flash_mode keep --flash_size 16MB --flash_freq 80m \
+            0x0 $W/bootloader/bootloader.bin 0x8000 $W/partition_table/partition-table.bin 0x10000 $W/btl_ear_bt_ws.bin
+          python3 - <<'PY2'
+          d = open("full-ws.bin", "rb").read()
+          b = len(d)
+          while b and d[b - 1] == 0xFF: b -= 1
+          open("site/babytalk/firmware/btl-ear-btws-1-program.bin", "wb").write(d[:b] + b"\xff" * ((-b) % 4096))
+          PY2
+          cp $W/btl_ear_bt_ws.bin site/babytalk/firmware/btl-ear-ws-app.bin
+          WSV="btws-${VERSION#bt-}"
           sed "s/__VERSION__/${VERSION}/" web/babytalk/manifest.json > site/babytalk/manifest.json
-          echo "{\"version\":\"$VERSION\"}" > site/babytalk/version.json
+          sed "s/__VERSION__/${WSV}/" web/babytalk/manifest-waveshare.json > site/babytalk/manifest-waveshare.json
+          echo "{\"version\":\"$VERSION\",\"ws\":\"$WSV\"}" > site/babytalk/version.json
           cp web/babytalk/index.html site/babytalk/index.html
           ls -la site/babytalk site/babytalk/firmware
       - uses: actions/upload-artifact@v4

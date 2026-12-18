@@ -7,4 +7,10 @@ endif()
 set(EXTRA_COMPONENT_DIRS "$ENV{BABYTALK_DIR}/components/stt_engine" "$ENV{BABYTALK_DIR}/components/mmrt"
                          "$ENV{BABYTALK_DIR}/components/sram_pool")
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
-project(btl_ear_bt)
+# EAR_BOARD=waveshare-audio builds for the Waveshare ESP32-S3-AUDIO-Board. Its own project name keeps the ear from
+# taking the other board's program in an update over the air (the two read their microphones differently).
+if("$ENV{EAR_BOARD}" STREQUAL "waveshare-audio")
+    project(btl_ear_bt_ws)
+else()
+    project(btl_ear_bt)
+endif()

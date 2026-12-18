@@ -7,6 +7,10 @@
 // so the mic only has power while the key is held (a privacy cut-off in the wiring). Its clock lines are
 // stopped and held low while the key is up, so nothing powers it through them either.
 //
+// Built with EAR_BOARD=waveshare-audio (EAR_BOARD_WS): for the Waveshare ESP32-S3-AUDIO-Board, which has its own
+// microphones (two, through an ES7210 chip), three keys (on a TCA9555 expander) and BOOT. Any of them records.
+// Nothing to wire. It doesn't doze (its keys can't wake it) and has no wire to the bridge: over the air only.
+//
 // Messages to the bridge (text lines): "BTLL" listening, "BTLV <words>" what it heard, "BTLE <status>",
 // "BTLI <version>". Updates over the air come from the paired bridge (see ear_upd_task).
 
@@ -32,8 +36,28 @@
 #include "stt_engine.h"
 #include "sram_pool.h"
 #include "version.h"   // BTL_EAR_VERSION, written by the build
+#ifndef EAR_BOARD_WS
+#define EAR_BOARD_WS 0
+#endif
+#if EAR_BOARD_WS
+#include "driver/i2c_master.h"
+#include "esp_codec_dev.h"
+#include "esp_codec_dev_defaults.h"
+#endif
 
 #define EAR_PTT_GPIO 0        // BOOT
+#if EAR_BOARD_WS
+#define EAR_KEY_POWERS_MIC 0
+#define WS_I2C_SDA 11
+#define WS_I2C_SCL 10
+#define WS_MCLK 12
+#define WS_BCLK 13
+#define WS_LRCK 14
+#define WS_DIN 15             // ES7210 -> ESP32
+#define WS_EXPANDER 0x20      // TCA9555: P1.0 speaker amp enable, P1.1-P1.3 the three keys (pressed = low)
+#define WS_MIC_GAIN_DB 30.0f
+#define EAR_MIC_WARMUP_US 0
+#else
 #define EAR_KEY_GPIO 12       // record key
 // 1: the record key switches the mic's power (pressed = GPIO 12 HIGH, internal pull-down). BOOT alone records
 //    silence. 0: the key goes between GPIO 12 and GND (pressed = LOW) and the mic is always powered.
@@ -43,12 +67,77 @@
 #define MIC_SD 11
 #define EAR_TX_GPIO 17
 #define EAR_MIC_WARMUP_US 300000   // INMP441 start-up after power-on is about 85-260 ms: drop that audio
+#endif
 #define EAR_MAX_SECONDS 10
 #define EAR_DOZE_MIN 5
 
 // ---------------------------------------------------------------- microphone
 static i2s_chan_handle_t g_rx;
 static int g_mic_on;
+#if EAR_BOARD_WS
+static i2c_master_bus_handle_t g_i2c;
+static i2c_master_dev_handle_t g_exp;
+static esp_codec_dev_handle_t g_mic;
+static int g_mic_err;   // the ES7210 didn't start
+static int exp_write(uint8_t reg, uint8_t v) { uint8_t b[2] = {reg, v}; return i2c_master_transmit(g_exp, b, 2, 50); }
+static void mic_init(void)
+{
+    i2c_master_bus_config_t bc = {.i2c_port = I2C_NUM_0, .sda_io_num = WS_I2C_SDA, .scl_io_num = WS_I2C_SCL,
+                                  .clk_source = I2C_CLK_SRC_DEFAULT, .glitch_ignore_cnt = 7, .flags.enable_internal_pullup = true};
+    ESP_ERROR_CHECK(i2c_new_master_bus(&bc, &g_i2c));
+    i2c_device_config_t dc = {.dev_addr_length = I2C_ADDR_BIT_LEN_7, .device_address = WS_EXPANDER, .scl_speed_hz = 100000};
+    ESP_ERROR_CHECK(i2c_master_bus_add_device(g_i2c, &dc, &g_exp));
+    exp_write(0x03, 0xFE);   // port 1 outputs: P1.0 (speaker amp) low = off; the rest stay inputs
+    exp_write(0x07, 0xFE);
+
+    i2s_chan_config_t cc = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
+    cc.dma_desc_num = 8;
+    cc.dma_frame_num = 320;
+    ESP_ERROR_CHECK(i2s_new_channel(&cc, NULL, &g_rx));
+    i2s_std_config_t sc = {
+        .clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(16000),
+        .slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO),
+        .gpio_cfg = {.mclk = WS_MCLK, .bclk = WS_BCLK, .ws = WS_LRCK, .dout = I2S_GPIO_UNUSED, .din = WS_DIN},
+    };
+    ESP_ERROR_CHECK(i2s_channel_init_std_mode(g_rx, &sc));
+
+    audio_codec_i2s_cfg_t ic = {.port = I2S_NUM_0, .rx_handle = g_rx, .tx_handle = NULL};
+    const audio_codec_data_if_t *data_if = audio_codec_new_i2s_data(&ic);
+    audio_codec_i2c_cfg_t cc2 = {.port = I2C_NUM_0, .addr = ES7210_CODEC_DEFAULT_ADDR, .bus_handle = g_i2c};
+    const audio_codec_ctrl_if_t *ctrl_if = audio_codec_new_i2c_ctrl(&cc2);
+    es7210_codec_cfg_t ec = {.ctrl_if = ctrl_if, .mic_selected = ES7210_SEL_MIC1 | ES7210_SEL_MIC2};
+    const audio_codec_if_t *codec_if = ctrl_if ? es7210_codec_new(&ec) : NULL;
+    esp_codec_dev_cfg_t dv = {.dev_type = ESP_CODEC_DEV_TYPE_IN, .codec_if = codec_if, .data_if = data_if};
+    g_mic = (codec_if && data_if) ? esp_codec_dev_new(&dv) : NULL;
+    if (!g_mic) { g_mic_err = 1; printf("BTL ear: the microphone chip (ES7210) didn't answer\n"); }
+}
+static void mic_power(int on)
+{
+    if (on == g_mic_on || !g_mic) return;
+    if (on) {
+        esp_codec_dev_sample_info_t fs = {.sample_rate = 16000, .channel = 2, .bits_per_sample = 16};
+        int rc = -1;
+        for (int i = 0; i < 5 && rc != ESP_CODEC_DEV_OK; i++) {   // the chip can be slow to start from cold
+            rc = esp_codec_dev_open(g_mic, &fs);
+            if (rc != ESP_CODEC_DEV_OK) vTaskDelay(pdMS_TO_TICKS(200));
+        }
+        if (rc != ESP_CODEC_DEV_OK) { g_mic_err = 1; printf("BTL ear: the microphone chip didn't start (%d)\n", rc); return; }
+        esp_codec_dev_set_in_gain(g_mic, WS_MIC_GAIN_DB);
+    } else {
+        esp_codec_dev_close(g_mic);
+    }
+    g_mic_on = on;
+}
+// 20 ms of audio as 16-bit mono (the two mics averaged). Returns the number of samples.
+static int mic_read(float *out, int max)
+{
+    static int16_t st[2 * 320];
+    if (max > 320) max = 320;
+    if (esp_codec_dev_read(g_mic, st, max * 4) != ESP_CODEC_DEV_OK) return 0;
+    for (int i = 0; i < max; i++) out[i] = 0.5f * ((float)st[2 * i] + (float)st[2 * i + 1]);
+    return max;
+}
+#else
 static const i2s_std_gpio_config_t MIC_PINS = {.mclk = I2S_GPIO_UNUSED, .bclk = MIC_SCK, .ws = MIC_WS,
                                                .dout = I2S_GPIO_UNUSED, .din = MIC_SD};
 static void pins_quiet(void)
@@ -92,6 +181,18 @@ static void mic_power(int on)
     }
     g_mic_on = on;
 }
+// 20 ms of audio as 16-bit-scale samples. Returns the number of samples.
+static int mic_read(float *out, int max)
+{
+    static int32_t raw[320];
+    size_t got = 0;
+    if (max > 320) max = 320;
+    if (i2s_channel_read(g_rx, raw, max * 4, &got, pdMS_TO_TICKS(50)) != ESP_OK) return 0;
+    const int m = got / 4;
+    for (int i = 0; i < m; i++) out[i] = (float)(raw[i] >> 8) / 256.0f;   // 24-bit left-justified -> 16-bit
+    return m;
+}
+#endif
 
 // ---------------------------------------------------------------- the link to the bridge
 typedef struct { uint8_t len; char d[250]; } ear_msg_t;
@@ -284,12 +385,26 @@ static void ear_send(const char *kind, const char *text)
         memcpy(m.d, line, m.len);
         if (xQueueSend(g_earq, &m, 0) != pdTRUE) printf("BTL ear: radio queue full\n");
     }
+#if !EAR_BOARD_WS
     line[n++] = '\n';
     uart_write_bytes(UART_NUM_1, line, n);
+#endif
 }
 
 // ---------------------------------------------------------------- keys and doze
-#if EAR_KEY_POWERS_MIC
+#if EAR_BOARD_WS
+static int ear_key(void)   // any of the board's three keys
+{
+    static int64_t at;
+    static int last;
+    const int64_t now = esp_timer_get_time();
+    if (now - at < 15000) return last;   // read the expander at most every 15 ms
+    at = now;
+    uint8_t reg = 0x01, v = 0xFF;   // input port 1
+    if (i2c_master_transmit_receive(g_exp, &reg, 1, &v, 1, 50) == ESP_OK) last = (v & 0x0E) != 0x0E;
+    return last;
+}
+#elif EAR_KEY_POWERS_MIC
 static int ear_key(void) { return gpio_get_level(EAR_KEY_GPIO) == 1; }
 #define EAR_KEY_WAKE GPIO_INTR_HIGH_LEVEL
 #else
@@ -306,13 +421,19 @@ static void ear_doze(void)
     const int radio = g_earq != NULL;
     printf("BTL ear: dozing to save power; hold the record key to wake and talk\n");
     if (radio) { ear_send("BTLE", "dozing: hold the record key to wake and talk"); vTaskDelay(pdMS_TO_TICKS(400)); esp_wifi_stop(); }
+#if !EAR_BOARD_WS
     uart_wait_tx_done(UART_NUM_1, pdMS_TO_TICKS(200));
+#endif
     gpio_wakeup_enable(EAR_PTT_GPIO, GPIO_INTR_LOW_LEVEL);
+#if !EAR_BOARD_WS
     gpio_wakeup_enable(EAR_KEY_GPIO, EAR_KEY_WAKE);
+#endif
     esp_sleep_enable_gpio_wakeup();
     esp_light_sleep_start();
     gpio_wakeup_disable(EAR_PTT_GPIO);
+#if !EAR_BOARD_WS
     gpio_wakeup_disable(EAR_KEY_GPIO);
+#endif
     esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_GPIO);
     if (radio) {
         esp_wifi_start();
@@ -333,6 +454,10 @@ void app_main(void)
     gpio_config_t g = {.pin_bit_mask = 1ULL << EAR_PTT_GPIO, .mode = GPIO_MODE_INPUT, .pull_up_en = GPIO_PULLUP_ENABLE,
                        .pull_down_en = GPIO_PULLDOWN_DISABLE, .intr_type = GPIO_INTR_DISABLE};
     gpio_config(&g);   // BOOT: pressed = LOW
+#if EAR_BOARD_WS
+    mic_init();
+    mic_power(1);   // its mics are always powered
+#else
     gpio_config_t k = {.pin_bit_mask = 1ULL << EAR_KEY_GPIO, .mode = GPIO_MODE_INPUT,
                        .pull_up_en = EAR_KEY_POWERS_MIC ? GPIO_PULLUP_DISABLE : GPIO_PULLUP_ENABLE,
                        .pull_down_en = EAR_KEY_POWERS_MIC ? GPIO_PULLDOWN_ENABLE : GPIO_PULLDOWN_DISABLE, .intr_type = GPIO_INTR_DISABLE};
@@ -346,25 +471,33 @@ void app_main(void)
 #if !EAR_KEY_POWERS_MIC
     mic_power(1);   // old wiring: the mic is always powered, keep it running
 #endif
+#endif
 
+#if !EAR_BOARD_WS
     uart_config_t u = {.baud_rate = 115200, .data_bits = UART_DATA_8_BITS, .parity = UART_PARITY_DISABLE,
                        .stop_bits = UART_STOP_BITS_1, .flow_ctrl = UART_HW_FLOWCTRL_DISABLE, .source_clk = UART_SCLK_DEFAULT};
     uart_driver_install(UART_NUM_1, 256, 2048, 0, NULL, 0);
     uart_param_config(UART_NUM_1, &u);
     uart_set_pin(UART_NUM_1, EAR_TX_GPIO, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
+#endif
 
     printf("BTL ear (BabyTalk) %s\n", BTL_EAR_VERSION);
     int rc = stt_engine_open();
     if (rc) printf("BTL ear: the speech model didn't open (%d): install it again from the install page\n", rc);
     const int max_n = 16000 * EAR_MAX_SECONDS;
     int16_t *pcm = heap_caps_malloc(max_n * sizeof(int16_t), MALLOC_CAP_SPIRAM);
-    static int32_t raw[320];
+    static float buf[320];
 
     radio_start();
     esp_ota_mark_app_valid_cancel_rollback();   // this version starts fine: keep it (after an update, else the old one comes back)
     if (rc || !pcm) ear_send("BTLE", rc ? "the speech model is missing: install the ear again by USB" : "out of memory");
+#if EAR_BOARD_WS
+    else if (g_mic_err) ear_send("BTLE", "the board's microphone chip didn't start: unplug it for a few seconds and plug it back in");
+    else ear_send("BTLE", "ready (BabyTalk speech model, Waveshare audio board): hold any of its keys to talk");
+#else
     else ear_send("BTLE", EAR_KEY_POWERS_MIC ? "ready (BabyTalk speech model): hold the record key to talk"
                                              : "ready (BabyTalk speech model): hold the record key or BOOT to talk");
+#endif
     ear_send("BTLI", BTL_EAR_VERSION);
     printf("BTL ear: free internal %u, PSRAM %u\n", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
            (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
@@ -386,12 +519,10 @@ void app_main(void)
             ear_send("BTLL", "");
         }
         if (g_mic_on) {   // read 20 ms of audio; keep it only while listening and once the mic has started up
-            size_t got = 0;
-            if (i2s_channel_read(g_rx, raw, sizeof(raw), &got, pdMS_TO_TICKS(50)) == ESP_OK && got && recording && pcm &&
-                now - mic_on_t > EAR_MIC_WARMUP_US) {
-                const int m = got / 4;
-                for (int i = 0; i < m && n < max_n; i++) {   // 24-bit left-justified -> 16-bit, DC removed
-                    float x = (float)(raw[i] >> 8) / 256.0f;
+            const int m = mic_read(buf, 320);
+            if (m && recording && pcm && now - mic_on_t > EAR_MIC_WARMUP_US) {
+                for (int i = 0; i < m && n < max_n; i++) {   // DC removed
+                    const float x = buf[i];
                     dc += 0.001f * (x - dc);
                     float y = x - dc;
                     pcm[n++] = (int16_t)(y > 32767.f ? 32767.f : (y < -32768.f ? -32768.f : y));
@@ -427,7 +558,7 @@ void app_main(void)
         }
         if (!recording) {
             if (g_updating) last_use = now;   // receiving an update: stay awake
-            if (!ptt && now - last_use > (int64_t)EAR_DOZE_MIN * 60 * 1000000) {
+            if (!EAR_BOARD_WS && !ptt && now - last_use > (int64_t)EAR_DOZE_MIN * 60 * 1000000) {
 #if !EAR_KEY_POWERS_MIC
                 mic_power(0);
 #endif

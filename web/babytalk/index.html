@@ -61,8 +61,7 @@
   <p class="note">Test edition with a different speech engine: <a href="https://github.com/tlack/babytalk">BabyTalk</a>
     (MIT) and NVIDIA's Citrinet-256 model (CC-BY-4.0), which allow business use. Same wiring as the
     <a href="../">standard edition</a>. Installing it wipes the ear, and switching editions always takes a USB install.</p>
-  <p class="lead">The ear is a small microphone board. Hold its key, say the label, let go: the mic only has power
-    while the key is down. It works out the words by
+  <p class="lead">The ear is a small microphone board. Hold its key, say the label, let go. It works out the words by
     itself and sends them to a <a href="https://btltech1.github.io/esp32-label-printer-bridge/">BTL Print Bridge</a>,
     which prints them as big as they fit on your label.</p>
 
@@ -94,11 +93,24 @@
   <table>
     <tr><th>Part</th><th>Notes</th></tr>
     <tr><td>ESP32-S3 board, N16R8</td><td>16 MB flash and 8 MB PSRAM. Smaller ones don't fit the speech model.</td></tr>
-    <tr><td>INMP441 microphone</td><td>GND and L/R to GND, SCK to GPIO 9, WS to GPIO 10, SD to GPIO 11. VDD goes through the record key.</td></tr>
-    <tr><td>Record key</td><td>Any button or keyboard switch: 3V3 to one side, the mic's VDD to the other, and a jumper from the mic side to GPIO 7. The mic only has power while you hold it.</td></tr>
+    <tr><td>INMP441 microphone</td><td>VDD to 3V3, GND and L/R to GND, SCK to GPIO 9, WS to GPIO 10, SD to GPIO 11.</td></tr>
+    <tr><td>Record key</td><td>Any button or keyboard switch, between GPIO 12 and GND. BOOT works too.</td></tr>
     <tr><td>Wire to the bridge (optional)</td><td>Instead of over the air: ear GPIO 17 to bridge GPIO 18, GND to GND.</td></tr>
   </table>
   <p class="note">Power it from a good USB charger. A weak laptop port can brown it out when the radio starts.</p>
+
+  <h2>Or: the Waveshare ESP32-S3-AUDIO-Board</h2>
+  <p>This round smart-speaker board already has two microphones and three keys, so there is nothing to wire.
+    Install this version on it instead (same steps as above), then pair it with your bridge the same way.
+    Hold any of its three keys, or BOOT, to talk. It stays awake (its keys can't wake it from a doze), and it talks to
+    the bridge over the air only.</p>
+  <div class="card">
+    <esp-web-install-button manifest="manifest-waveshare.json">
+      <button slot="activate">Install BTL Ear (BabyTalk) on the Waveshare audio board</button>
+      <span slot="unsupported">This browser can't install it. Use Chrome or Edge on a computer.</span>
+      <span slot="not-allowed">Open this page over https to install.</span>
+    </esp-web-install-button>
+  </div>
 
   <h2>Licence</h2>
   <p>The ear's own code is in this repository (GPL-3.0). The speech engine is

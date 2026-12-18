@@ -7,12 +7,9 @@ on the label size set on its voice page.
 
 **Install from your browser: [btltech1.github.io/btl-ear](https://btltech1.github.io/btl-ear/)** (Chrome or Edge).
 
-Business use is fine, with credit: the speech model files come from Oído's 3 Nov 2026 release (CC-BY-SA-4.0 and
-CC-BY-4.0). See [Licence](#licence).
-
 **Test edition: [BabyTalk](https://btltech1.github.io/btl-ear/babytalk/)** ([bt/](bt/)). Same wiring and
 features, but a different speech engine: [BabyTalk](https://github.com/tlack/babytalk) (MIT) with NVIDIA's
-Citrinet-256 model (CC-BY-4.0), which allow commercial use with credit. Switching editions takes a USB install.
+Citrinet-256 model (CC-BY-4.0). Switching editions takes a USB install.
 
 ## What you need
 
@@ -59,7 +56,5 @@ publishes the install page.
 ## Licence
 
 - Code: GPL-3.0 ([LICENSE](LICENSE)), like Oído.
-- Speech model: the copies of `oido_v2a.tnm` (CC-BY-SA-4.0) and `oido_v2.tlm` (CC-BY-4.0) that Lokutor released on
-  3 Nov 2026, before it moved newer releases to a non-commercial licence. Lokutor's licence file says copies released
-  before that change keep their licence. Both licences allow commercial use with credit; CC-BY-SA asks that changed
-  versions of the model are shared under the same licence. Details and attributions: [NOTICE.md](NOTICE.md).
+- Speech model: Oído model by Lokutor (lokutor.com), `oido_v2a.tnm` under CC-BY-SA-4.0 and its language model
+  `oido_v2.tlm` under CC-BY-4.0, from Oído's 3 Nov 2026 release. Details and attributions: [NOTICE.md](NOTICE.md).

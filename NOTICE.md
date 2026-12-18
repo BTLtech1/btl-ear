@@ -11,7 +11,7 @@ files at the code commit).
 
 Oído's code and the changes here are under the GNU General Public License v3 ([LICENSE](LICENSE)).
 
-## Speech model: CC-BY-SA-4.0 and CC-BY-4.0 (the 3 Nov 2026 release)
+## Speech model
 
 The firmware contains two of Lokutor's model files, unchanged except for a 16-byte header the firmware reads
 (the file's length):
@@ -22,13 +22,9 @@ The firmware contains two of Lokutor's model files, unchanged except for a 16-by
 - `oido_v2.tlm`, its language model (the "words" part): **CC-BY-4.0** (https://creativecommons.org/licenses/by/4.0/).
   By Lokutor (lokutor.com).
 
-These are the licences the files were released under on 3 Nov 2026 ([licenses/oido/NOTICE-2026-11-03](licenses/oido/NOTICE-2026-11-03),
-Oído's notice from that release). On 11 Nov 2026 Lokutor moved later releases of these files to CC BY-NC-SA 4.0 with its own
-terms; its licence file ([licenses/oido/LICENSE-WEIGHTS](licenses/oido/LICENSE-WEIGHTS), section 3) says copies released
-before that change keep the licence they were released under, because Creative Commons licences can't be revoked.
-
-What that means here: commercial use, including inside a business, is allowed with credit. If you change the speech model
-itself and share it, share it under CC-BY-SA-4.0 too. NVIDIA's attribution and the training-data credits are in
-[licenses/oido/NOTICE](licenses/oido/NOTICE). (Not legal advice.)
+These are the copies released on 3 Nov 2026 (commit `b5c8cd036d9c615dd3190add145482f0a28bebd4`), with the licences
+stated in that release's notice ([licenses/oido/NOTICE-2026-11-03](licenses/oido/NOTICE-2026-11-03)); see also
+[licenses/oido/LICENSE-WEIGHTS](licenses/oido/LICENSE-WEIGHTS), section 3. NVIDIA's attribution and the training-data
+credits are in [licenses/oido/NOTICE](licenses/oido/NOTICE).
 
 The files in `licenses/oido/` are copied unchanged from Oído: `NOTICE-2026-11-03` from the model commit, the others from the code commit.

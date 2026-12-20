@@ -63,17 +63,25 @@
     which prints them as big as they fit on your label.</p>
 
   <div class="card">
-    <b>Install or update</b> <span class="note" id="ver"></span>
-    <p>Speech model: <b>standard</b> (Oído, by Lokutor). The other choice is the
-      <a href="babytalk/">BabyTalk edition</a> (NVIDIA's Citrinet-256 model): same board and wiring, and its own
-      install page. Your bridge's voice page shows which one an ear has.</p>
+    <b>Install or update</b>
     <ol>
       <li>Plug the ear board into this computer by its <b>USB</b> port (on two-port boards, the one marked USB, not COM/UART).</li>
-      <li>Click the button and pick the board. Use Chrome or Edge on a computer.</li>
-      <li>It takes about 3 minutes: the speech model is about 9 MB.</li>
+      <li>Pick a speech model below and click its button, then pick the board. Use Chrome or Edge on a computer.</li>
+      <li>It takes about 3 minutes: the speech model is about 9 or 10 MB.</li>
     </ol>
+    <p>There are two speech models. Both use the same board and wiring, so you can try one and install the other
+      later. Changing from one to the other always takes a USB install here; updates from the bridge keep the model
+      the ear has. Your bridge's voice page shows which one an ear has.</p>
+    <p><b>Standard model</b> (Oído, by Lokutor) <span class="note" id="ver"></span></p>
     <esp-web-install-button manifest="manifest.json">
-      <button slot="activate">Install BTL Ear (standard model)</button>
+      <button slot="activate">Install the standard model</button>
+      <span slot="unsupported">This browser can't install it. Use Chrome or Edge on a computer.</span>
+      <span slot="not-allowed">Open this page over https to install.</span>
+    </esp-web-install-button>
+    <p style="margin-top:22px"><b>BabyTalk model</b> (NVIDIA's Citrinet-256; a test edition) <span class="note" id="verbt"></span><br>
+      <span class="note">Say yes to erasing when it asks: its layout differs from the standard one.</span></p>
+    <esp-web-install-button manifest="babytalk/manifest.json">
+      <button slot="activate">Install the BabyTalk model</button>
       <span slot="unsupported">This browser can't install it. Use Chrome or Edge on a computer.</span>
       <span slot="not-allowed">Open this page over https to install.</span>
     </esp-web-install-button>
@@ -101,12 +109,19 @@
 
   <h2>Or: the Waveshare ESP32-S3-AUDIO-Board</h2>
   <p>This round smart-speaker board already has two microphones and three keys, so there is nothing to wire.
-    Install this version on it instead (same steps as above, and say yes to erasing), then pair it the same way.
+    Install one of these on it instead (same steps as above, and say yes to erasing), then pair it the same way.
     Hold K1, K2, K3 or BOOT to talk. It stays awake (its keys can't wake it from a doze), and it talks to the
     bridge over the air only.</p>
   <div class="card">
+    <p><b>Standard model</b> <span class="note" id="verws"></span></p>
     <esp-web-install-button manifest="manifest-waveshare.json">
-      <button slot="activate">Install BTL Ear (standard model) on the Waveshare audio board</button>
+      <button slot="activate">Install the standard model on the Waveshare audio board</button>
+      <span slot="unsupported">This browser can't install it. Use Chrome or Edge on a computer.</span>
+      <span slot="not-allowed">Open this page over https to install.</span>
+    </esp-web-install-button>
+    <p style="margin-top:22px"><b>BabyTalk model</b> <span class="note" id="verbtws"></span></p>
+    <esp-web-install-button manifest="babytalk/manifest-waveshare.json">
+      <button slot="activate">Install the BabyTalk model on the Waveshare audio board</button>
       <span slot="unsupported">This browser can't install it. Use Chrome or Edge on a computer.</span>
       <span slot="not-allowed">Open this page over https to install.</span>
     </esp-web-install-button>
@@ -118,11 +133,15 @@
     CC-BY-SA-4.0</b>, adapted from NVIDIA's stt_en_conformer_ctc_small (CC-BY-4.0), and its language model <b>oido_v2.tlm,
     CC-BY-4.0</b>.
     Details in <a href="https://github.com/BTLtech1/btl-ear/blob/main/NOTICE.md">NOTICE.md</a>.</p>
+  <p>The BabyTalk model's builds use <a href="https://github.com/tlack/babytalk">BabyTalk</a>'s speech engine (MIT) and
+    NVIDIA's Citrinet-256 model (CC-BY-4.0); more on <a href="babytalk/">its own page</a>.</p>
 </main>
 <footer><div class="wrap">BTL Ear · <a href="https://github.com/BTLtech1/btl-ear">source</a> ·
   <a href="https://btltech1.github.io/esp32-label-printer-bridge/">BTL Print Bridge</a></div></footer>
 <script>
-fetch('version.json',{cache:'no-store'}).then(r=>r.json()).then(j=>{document.getElementById('ver').textContent='(version '+j.version+')'}).catch(()=>{});
+function ver(id,v){if(v)document.getElementById(id).textContent='(version '+v+')'}
+fetch('version.json',{cache:'no-store'}).then(r=>r.json()).then(j=>{ver('ver',j.version);ver('verws',j.ws)}).catch(()=>{});
+fetch('babytalk/version.json',{cache:'no-store'}).then(r=>r.json()).then(j=>{ver('verbt',j.version);ver('verbtws',j.ws)}).catch(()=>{});
 </script>
 </body>
 </html>

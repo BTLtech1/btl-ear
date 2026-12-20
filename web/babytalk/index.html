@@ -67,13 +67,16 @@
 
   <div class="card">
     <b>Install or update</b> <span class="note" id="ver"></span>
+    <p>Speech model: <b>BabyTalk</b> (NVIDIA's Citrinet-256). The other choice is the
+      <a href="../">standard edition</a> (Oído, by Lokutor): same board and wiring, and its own install page.
+      Your bridge's voice page shows which one an ear has.</p>
     <ol>
       <li>Plug the ear board into this computer by its <b>USB</b> port (on two-port boards, the one marked USB, not COM/UART).</li>
       <li>Click the button and pick the board. Use Chrome or Edge on a computer.</li>
       <li>It takes about 3 minutes: the speech model is about 10 MB. Say yes to erasing (the layout differs from the standard edition).</li>
     </ol>
     <esp-web-install-button manifest="manifest.json">
-      <button slot="activate">Install BTL Ear (BabyTalk)</button>
+      <button slot="activate">Install BTL Ear (BabyTalk model)</button>
       <span slot="unsupported">This browser can't install it. Use Chrome or Edge on a computer.</span>
       <span slot="not-allowed">Open this page over https to install.</span>
     </esp-web-install-button>
@@ -106,7 +109,7 @@
     the bridge over the air only.</p>
   <div class="card">
     <esp-web-install-button manifest="manifest-waveshare.json">
-      <button slot="activate">Install BTL Ear (BabyTalk) on the Waveshare audio board</button>
+      <button slot="activate">Install BTL Ear (BabyTalk model) on the Waveshare audio board</button>
       <span slot="unsupported">This browser can't install it. Use Chrome or Edge on a computer.</span>
       <span slot="not-allowed">Open this page over https to install.</span>
     </esp-web-install-button>

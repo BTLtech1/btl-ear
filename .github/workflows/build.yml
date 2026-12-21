@@ -102,6 +102,7 @@ jobs:
           sed "s/__VERSION__/ws-${VERSION}/" web/manifest-waveshare.json > site/manifest-waveshare.json
           echo "{\"version\":\"$VERSION\",\"ws\":\"ws-$VERSION\"}" > site/version.json
           cp web/index.html site/index.html
+          cp web/wiring.svg site/wiring.svg
           ls -la site site/firmware
 
       - uses: actions/upload-artifact@v4

@@ -20,6 +20,10 @@ Citrinet-256 model (CC-BY-4.0). Switching editions takes a USB install.
 | Record key | Any button or keyboard switch between GPIO 12 and GND. The board's BOOT button works too. |
 | A BTL Print Bridge | Version 1.25.0 or newer, with a label printer. |
 
+![Wiring: 3V3 to the mic's VDD (red), GND to GND (black), L/R to GND, GPIO 9 to SCK (yellow), GPIO 10 to WS (green), GPIO 11 to SD (blue), GPIO 12 to the record key (white), the key's other side to GND (black)](web/wiring.svg)
+
+A video guide is coming soon on [YouTube](https://www.youtube.com/@BTLPhotoTech).
+
 The ear only listens while the key is held. Coming later: an optional wiring where the key also switches the
 microphone's power, so it physically can't hear while the key is up (`EAR_KEY_POWERS_MIC 1` in
 [ear/patch.py](ear/patch.py): 3V3 to the key, the key's other side to the mic's VDD and to GPIO 12).

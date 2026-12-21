@@ -61,6 +61,9 @@
   <p class="lead">The ear is a small microphone board. Hold its key, say the label, let go. It works out the words by
     itself and sends them to a <a href="https://btltech1.github.io/esp32-label-printer-bridge/">BTL Print Bridge</a>,
     which prints them as big as they fit on your label.</p>
+  <p class="note">New to this? See the <a href="#need">parts and wiring diagram</a> below, or the same on
+    <a href="https://github.com/BTLtech1/btl-ear#what-you-need">GitHub</a>. A video guide is coming soon on
+    <a href="https://www.youtube.com/@BTLPhotoTech">YouTube</a>.</p>
 
   <div class="card">
     <b>Install or update</b>
@@ -97,7 +100,7 @@
   <p>The ear talks to the bridge board-to-board over the air, with no router or password, so it also works away from
     home. After 5 minutes without a press it dozes to save battery; the next press wakes it and starts listening.</p>
 
-  <h2>What you need</h2>
+  <h2 id="need">What you need</h2>
   <table>
     <tr><th>Part</th><th>Notes</th></tr>
     <tr><td>ESP32-S3 board, N16R8</td><td>16 MB flash and 8 MB PSRAM. Smaller ones don't fit the speech model.</td></tr>
@@ -105,6 +108,7 @@
     <tr><td>Record key</td><td>Any button or keyboard switch between GPIO 12 and GND. BOOT works too.</td></tr>
     <tr><td>Wire to the bridge (optional)</td><td>Instead of over the air: ear GPIO 17 to bridge GPIO 18, GND to GND.</td></tr>
   </table>
+  <p><img src="wiring.svg" alt="Wiring: 3V3 to the mic's VDD (red), GND to GND (black), the mic's L/R to its GND, GPIO 9 to SCK (yellow), GPIO 10 to WS (green), GPIO 11 to SD (blue), GPIO 12 to the record key (white), the key's other side to GND (black)" style="width:100%;max-width:680px;height:auto"></p>
   <p class="note">Power it from a good USB charger. A weak laptop port can brown it out when the radio starts.</p>
 
   <h2>Or: the Waveshare ESP32-S3-AUDIO-Board</h2>

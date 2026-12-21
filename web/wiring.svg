@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 480" width="680" height="480" font-family="system-ui,-apple-system,Segoe UI,Arial,sans-serif">
+<title>BTL Ear wiring: INMP441 microphone and record key to an ESP32-S3 DevKit</title>
+<rect width="680" height="480" rx="14" fill="#f6f5f1"/>
+<text x="340" y="30" font-size="16" font-weight="600" text-anchor="middle" fill="#222">BTL Ear wiring (simple)</text>
+<g font-size="13" fill="#333">
+<rect x="40" y="50" width="180" height="380" rx="10" fill="#e4e4e4" stroke="#999"/>
+<text x="130" y="74" font-size="14" font-weight="600" text-anchor="middle" fill="#222">ESP32-S3 DevKit</text>
+<text x="208" y="114" text-anchor="end">3V3</text><text x="208" y="154" text-anchor="end">GND</text>
+<text x="208" y="234" text-anchor="end">GPIO 9</text><text x="208" y="274" text-anchor="end">GPIO 10</text>
+<text x="208" y="314" text-anchor="end">GPIO 11</text><text x="208" y="374" text-anchor="end">GPIO 12</text><text x="208" y="414" text-anchor="end">GND</text>
+<rect x="460" y="50" width="180" height="290" rx="10" fill="#dff2ea" stroke="#3b9b7b"/>
+<text x="550" y="74" font-size="14" font-weight="600" text-anchor="middle" fill="#0b4d3c">INMP441 mic</text>
+<text x="472" y="114">VDD</text><text x="472" y="154">GND</text><text x="472" y="194">L/R</text>
+<text x="472" y="234">SCK</text><text x="472" y="274">WS</text><text x="472" y="314">SD</text>
+<rect x="460" y="350" width="180" height="80" rx="10" fill="#ecebfb" stroke="#6b63c9"/>
+<text x="472" y="374">pin 1</text><text x="472" y="414">pin 2</text>
+<text x="570" y="394" font-size="14" font-weight="600" text-anchor="middle" fill="#2f2a7a">Record key</text>
+</g>
+<g fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="5">
+<path d="M220 110H460" stroke="#d93a36"/>
+<path d="M220 150H460" stroke="#1a1a1a"/>
+<path d="M460 190H440V150" stroke="#1a1a1a"/>
+<path d="M220 230H460" stroke="#e8a21f"/>
+<path d="M220 270H460" stroke="#4f9a1d"/>
+<path d="M220 310H460" stroke="#2f7fd6"/>
+<path d="M220 370H460" stroke="#999" stroke-width="7"/><path d="M220 370H460" stroke="#ffffff"/>
+<path d="M220 410H460" stroke="#1a1a1a"/>
+</g>
+<circle cx="440" cy="150" r="5" fill="#1a1a1a"/>
+<g font-size="12" fill="#555" text-anchor="middle">
+<text x="330" y="101">red</text><text x="330" y="141">black</text><text x="330" y="221">yellow</text>
+<text x="330" y="261">green</text><text x="330" y="301">blue</text><text x="330" y="361">white</text><text x="330" y="401">black</text>
+</g>
+<text x="340" y="452" font-size="12" fill="#555" text-anchor="middle">Power the mic from 3V3, not 5V. L/R goes to GND. Any GND pin works.</text><text x="340" y="466" font-size="12" fill="#555" text-anchor="middle">The key can be any button or keyboard switch.</text>
+</svg>

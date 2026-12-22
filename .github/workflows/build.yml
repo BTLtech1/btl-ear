@@ -31,9 +31,14 @@ jobs:
       OIDO_MODEL_SHA: b5c8cd036d9c615dd3190add145482f0a28bebd4
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # the version comes from the last commit that changed the firmware
 
       - name: Version
-        run: echo "BTL_EAR_VERSION=$(date -u +%Y.%m.%d)-${GITHUB_SHA::7}" >> "$GITHUB_ENV"
+        run: |
+          git config --global --add safe.directory '*'
+          V=$(bash .github/firmware-version.sh)
+          echo "BTL_EAR_VERSION=$V" >> "$GITHUB_ENV"; echo "$V"
 
       - name: Get Oído at a fixed version
         run: |
@@ -121,10 +126,13 @@ jobs:
       BABYTALK_SHA: 25c9a73b1d54a48b649b781572ac37fdad761d80
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # the version comes from the last commit that changed the firmware
       - name: Get BabyTalk at a fixed version, and build
         run: |
           git config --global --add safe.directory '*'
-          VERSION="bt-$(date -u +%Y.%m.%d)-${GITHUB_SHA::7}"
+          V=$(bash .github/firmware-version.sh)
+          VERSION="bt-$V"; echo "$VERSION"
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
           git clone -q https://github.com/tlack/babytalk "$RUNNER_TEMP/babytalk" && git -C "$RUNNER_TEMP/babytalk" checkout -q "$BABYTALK_SHA"
           echo "#define BTL_EAR_VERSION \"$VERSION\"" > bt/main/version.h

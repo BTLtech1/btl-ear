@@ -6,7 +6,9 @@
   With EAR_KEY_POWERS_MIC 0 the key goes between GPIO 12 and GND, and BOOT works as a record key too;
 - each result is sent to the bridge over the air (ESP-NOW, board to board: no router or password) and
   also over a wire (TX on GPIO 17 at 115200 baud): "BTLL" (listening), "BTLV <text>" (what it heard),
-  "BTLE <status>". Over the air it finds the bridge by calling "BTLH" on each channel until it answers "BTLA".
+  "BTLE <status>". Over the air it finds the bridge by calling "BTLH" on each channel until it answers "BTLA";
+- only when the bridge asks for it ("BTLA1": its owner set up a PC to turn speech into text more accurately), the
+  recording itself goes to the bridge too, just before the words. Otherwise no sound ever leaves the board.
 With EAR_BOARD=waveshare-audio in the environment it builds for the Waveshare ESP32-S3-AUDIO-Board instead: its own two
 mics (through an ES7210 chip), its keys K1-K3 (on a TCA9555 expander) and BOOT. Nothing to wire, no doze, no wire output.
 Run from the root of an Oido checkout (lokutor-ai/oido). Changes are kept small on purpose."""
@@ -57,7 +59,7 @@ rep('''    for (;;) {
         if (i2s_channel_read(g_rx, raw, sizeof(raw), &got, pdMS_TO_TICKS(50)) != ESP_OK || !got) continue;
 ''')
 
-rep('#include "driver/i2s_std.h"\n', '#include "driver/i2s_std.h"\n#include "driver/gpio.h"\n#include "driver/uart.h"\n#include "esp_wifi.h"\n#include "esp_now.h"\n#include "esp_event.h"\n#include "esp_netif.h"\n#include "nvs_flash.h"\n#include "freertos/queue.h"\n#include "esp_sleep.h"\n#include "esp_ota_ops.h"\n#include "esp_app_desc.h"\n#include <string.h>\n')
+rep('#include "driver/i2s_std.h"\n', '#include "driver/i2s_std.h"\n#include "driver/gpio.h"\n#include "driver/uart.h"\n#include "esp_wifi.h"\n#include "esp_now.h"\n#include "esp_event.h"\n#include "esp_netif.h"\n#include "nvs_flash.h"\n#include "freertos/queue.h"\n#include "esp_sleep.h"\n#include "esp_ota_ops.h"\n#include "esp_app_desc.h"\n#include "freertos/semphr.h"\n#include "btl_adpcm.h"\n#include <string.h>\n')
 
 rep('// Utterance mode for the NeMo engine:', r'''// ---- BTL ear board: push-to-talk on the record key, results to the bridge over the air (ESP-NOW) and over UART1
 #define EAR_PTT_GPIO 0    // the board's BOOT button
@@ -68,7 +70,7 @@ rep('// Utterance mode for the NeMo engine:', r'''// ---- BTL ear board: push-to
 #define EAR_KEY_POWERS_MIC 0   // for now the published build uses the simple wiring (key between GPIO 12 and GND)
 #define EAR_MIC_WARMUP_US 300000   // INMP441 start-up after power-on is about 85-260 ms: throw that audio away
 #define EAR_TX_GPIO 17
-typedef struct { uint8_t len; char d[250]; } ear_msg_t;
+typedef struct { uint8_t len, aud; char d[250]; } ear_msg_t;   // aud: the recording in g_aud goes first
 static QueueHandle_t g_earq;
 static uint8_t g_bridge[6];
 static volatile int g_have_bridge, g_acked, g_sent, g_sent_ok;
@@ -84,6 +86,42 @@ static const uint8_t EAR_BCAST[6] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
 typedef struct { uint8_t len; uint8_t d[250]; } ear_upd_msg_t;
 static QueueHandle_t g_updq;
 static volatile int g_updating;
+
+// The recording, for a PC (only while the bridge asks for it). Just before "BTLV" the ear sends:
+//   "BTLW" id 0 pieces(2) samples(4)   may I?          -> "BTLG" id (go ahead) or "BTLN" id (no)
+//   "BTLS" id piece(2) data            240 bytes each (packed with btl_adpcm.h)
+//   "BTLZ" id                          that was all    -> "BTLR" id n piece(2)... the n pieces still missing (0 = has it all)
+// If any of it fails the words still go out as always.
+#define AUD_PIECE 240
+#define EAR_AUD_MAX_US 7000000   // never hold the words back longer than about this
+static volatile int g_want_audio;
+static uint8_t *g_aud;
+static int g_aud_cap, g_aud_len, g_aud_n;   // bytes there is room for, bytes used, samples
+static volatile int g_aud_busy;             // g_aud holds a recording that hasn't been sent yet
+static int g_aud_new;                       // the next BTLV belongs to it
+static uint8_t g_aud_id;
+static volatile int g_aud_ans;              // the bridge's answer: 'G', 'N' or 'R' (0 = none yet)
+static uint16_t g_aud_miss[110];
+static volatile int g_aud_nmiss;
+static SemaphoreHandle_t g_sent_sem;
+static void ear_audio_init(void)
+{
+    static const int sizes[3] = {80000, 56000, 40000};   // 10, 7 or 5 seconds
+    for (int i = 0; i < 3 && !g_aud; i++)
+        if (heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) >= sizes[i] + 24 * 1024) {
+            g_aud = heap_caps_malloc(sizes[i], MALLOC_CAP_SPIRAM);
+            g_aud_cap = g_aud ? sizes[i] : 0;
+        }
+    printf("BTL ear board: room to send %d s of sound to a PC (PSRAM left %u)\n", g_aud_cap / 8000, (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+}
+static void ear_audio_take(const int16_t *pcm, int n)   // keep a packed copy, since the next recording reuses pcm
+{
+    if (!g_want_audio || !g_aud || g_aud_busy || g_updating || n < 1600 || (n + 1) / 2 > g_aud_cap) return;
+    btl_adpcm_t st = {0};
+    btl_adpcm_encode(&st, pcm, n, g_aud);
+    g_aud_n = n; g_aud_len = (n + 1) / 2; g_aud_id++;
+    g_aud_busy = 1; g_aud_new = 1;
+}
 static void ear_upd_reply(const char *tag, uint32_t v, const char *txt)
 {
     uint8_t b[80];
@@ -152,7 +190,24 @@ static void ear_upd_task(void *arg)
 
 static void ear_now_recv(const esp_now_recv_info_t *info, const uint8_t *data, int len)
 {
-    if (len >= 4 && !memcmp(data, "BTLA", 4)) { memcpy(g_bridge, info->src_addr, 6); g_acked = 1; return; }
+    if (len >= 4 && !memcmp(data, "BTLA", 4)) {
+        memcpy(g_bridge, info->src_addr, 6);
+        g_want_audio = len >= 5 && data[4] == '1';
+        g_acked = 1;
+        return;
+    }
+    if (len >= 5 && g_have_bridge && !memcmp(info->src_addr, g_bridge, 6) && !memcmp(data, "BTL", 3) &&
+        (data[3] == 'G' || data[3] == 'N' || data[3] == 'R')) {   // about the recording being sent
+        if (data[4] != g_aud_id) return;
+        if (data[3] == 'R') {
+            int n = len >= 6 ? data[5] : 0;
+            if (len < 6 + 2 * n || n > 110) return;
+            memcpy(g_aud_miss, data + 6, 2 * n);
+            g_aud_nmiss = n;
+        }
+        g_aud_ans = data[3];
+        return;
+    }
     // update messages: only from the bridge it found
     if (len >= 4 && g_updq && g_have_bridge && !memcmp(info->src_addr, g_bridge, 6) && !memcmp(data, "BTL", 3) &&
         (data[3] == 'U' || data[3] == 'D' || data[3] == 'F' || data[3] == 'Q')) {
@@ -165,15 +220,16 @@ static void ear_now_recv(const esp_now_recv_info_t *info, const uint8_t *data, i
 static void ear_now_sent(const esp_now_send_info_t *tx, esp_now_send_status_t st)
 {
     (void)tx; g_sent_ok = st == ESP_NOW_SEND_SUCCESS; g_sent = 1;
+    if (g_sent_sem) xSemaphoreGive(g_sent_sem);
 }
 static int ear_now_send_wait(const uint8_t *mac, const void *d, int len)
 {
+    xSemaphoreTake(g_sent_sem, 0);
     g_sent = 0; g_sent_ok = 0;
     if (esp_now_send(mac, d, len) != ESP_OK) return 0;
-    // up to 150 ms for the radio's answer (not vTaskDelay(pdMS_TO_TICKS(5)): at 100 ticks a second that is 0 ticks,
-    // so the wait ended at once, every send looked lost, and the ear searched for the bridge after every message)
+    // up to 150 ms for the radio's answer
     const int64_t until = esp_timer_get_time() + 150000;
-    while (!g_sent && esp_timer_get_time() < until) vTaskDelay(1);
+    while (!g_sent && esp_timer_get_time() < until) xSemaphoreTake(g_sent_sem, 2);
     return g_sent_ok;
 }
 static void ear_find_bridge(void)
@@ -196,6 +252,50 @@ static void ear_find_bridge(void)
             }
         }
 }
+static int ear_audio_ask(const uint8_t *msg, int len, int tries, int ms)   // send, wait for the bridge's answer
+{
+    for (int t = 0; t < tries; t++) {
+        g_aud_ans = 0;
+        if (!ear_now_send_wait(g_bridge, msg, len) && !g_aud_ans) { vTaskDelay(2); continue; }
+        const int64_t until = esp_timer_get_time() + ms * 1000LL;
+        while (!g_aud_ans && esp_timer_get_time() < until) vTaskDelay(1);
+        if (g_aud_ans) return g_aud_ans;
+    }
+    return 0;
+}
+static int ear_audio_piece(int i)
+{
+    uint8_t b[7 + AUD_PIECE] = {'B', 'T', 'L', 'S', g_aud_id, (uint8_t)i, (uint8_t)(i >> 8)};
+    int n = g_aud_len - i * AUD_PIECE;
+    if (n > AUD_PIECE) n = AUD_PIECE;
+    memcpy(b + 7, g_aud + i * AUD_PIECE, n);
+    for (int t = 0; t < 4; t++) {
+        if (ear_now_send_wait(g_bridge, b, 7 + n)) return 1;
+        vTaskDelay(1);
+    }
+    return 0;
+}
+static void ear_audio_send(void)
+{
+    const int64_t t0 = esp_timer_get_time();
+    const int pieces = (g_aud_len + AUD_PIECE - 1) / AUD_PIECE;
+    const uint32_t smp = g_aud_n;
+    uint8_t w[12] = {'B', 'T', 'L', 'W', g_aud_id, 0, (uint8_t)pieces, (uint8_t)(pieces >> 8)};
+    memcpy(w + 8, &smp, 4);
+    const uint8_t z[5] = {'B', 'T', 'L', 'Z', g_aud_id};
+    int ok = 0, again = 0, lost = 0;
+    if (ear_audio_ask(w, sizeof w, 5, 400) == 'G') {
+        for (int i = 0; i < pieces && lost < 4 && esp_timer_get_time() - t0 < EAR_AUD_MAX_US; i++) lost = ear_audio_piece(i) ? 0 : lost + 1;   // 4 in a row: out of reach, give up
+        for (int r = 0; r < 20 && !ok && lost < 4 && esp_timer_get_time() - t0 < EAR_AUD_MAX_US; r++) {
+            if (ear_audio_ask(z, sizeof z, 5, 400) != 'R') break;
+            const int n = g_aud_nmiss;
+            if (!n) { ok = 1; break; }
+            for (int k = 0; k < n && lost < 4; k++) if (g_aud_miss[k] < pieces) { again++; lost = ear_audio_piece(g_aud_miss[k]) ? 0 : lost + 1; }
+        }
+    }
+    printf("BTL ear board: recording %s (%.1f s of sound, %d pieces, %d sent again, took %d ms)\n", ok ? "sent" : "not sent, the words go alone",
+           g_aud_n / 16000.0, pieces, again, (int)((esp_timer_get_time() - t0) / 1000));
+}
 static void ear_now_task(void *arg)
 {
     (void)arg;
@@ -215,6 +315,10 @@ static void ear_now_task(void *arg)
         if (xQueueReceive(g_earq, &m, pdMS_TO_TICKS(30000)) != pdTRUE) {   // idle: check the bridge is still there
             if (!ear_now_send_wait(g_bridge, "BTLH", 4)) g_have_bridge = 0;
             continue;
+        }
+        if (m.aud) {
+            if (g_want_audio) ear_audio_send();
+            g_aud_busy = 0;
         }
         int ok = 0;
         for (int tries = 0; tries < 3 && !ok; tries++) ok = ear_now_send_wait(g_bridge, m.d, m.len);
@@ -240,6 +344,7 @@ static void ear_radio_start(void)
     esp_wifi_set_ps(WIFI_PS_NONE);
     esp_wifi_set_max_tx_power(40);   // 10 dBm: plenty across a room, a smaller current burst
     if (esp_now_init() != ESP_OK) { printf("BTL ear board: ESP-NOW didn't start, using the wire only\n"); return; }
+    g_sent_sem = xSemaphoreCreateBinary();
     esp_now_register_recv_cb(ear_now_recv);
     esp_now_register_send_cb(ear_now_sent);
     esp_now_peer_info_t pi = {0};
@@ -262,7 +367,9 @@ static void ear_send(const char *kind, const char *text)
         ear_msg_t m;
         m.len = n > 249 ? 249 : n;
         memcpy(m.d, line, m.len);
-        if (xQueueSend(g_earq, &m, 0) != pdTRUE) printf("BTL ear board: radio queue full\n");
+        m.aud = g_aud_new && !memcmp(kind, "BTLV", 4);
+        if (m.aud) g_aud_new = 0;
+        if (xQueueSend(g_earq, &m, 0) != pdTRUE) { printf("BTL ear board: radio queue full\n"); if (m.aud) g_aud_busy = 0; }
     }
     line[n++] = '\n';
     uart_write_bytes(UART_NUM_1, line, n);
@@ -355,6 +462,7 @@ static void ear_init(void)
     uart_param_config(UART_NUM_1, &u);
     uart_set_pin(UART_NUM_1, EAR_TX_GPIO, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
     ear_radio_start();
+    ear_audio_init();
     esp_ota_mark_app_valid_cancel_rollback();   // this version starts fine: keep it (after an update, else the old one comes back)
     printf("BTL ear board: firmware %s\n", BTL_EAR_VERSION);
     ear_send("BTLE", EAR_KEY_POWERS_MIC ? "ready (Oido speech model): hold the record key (GPIO 12) to talk"
@@ -429,6 +537,7 @@ rep('''            printf("\\r%s   [%.1f s audio, final text %.0f ms after the p
                 for (int i = 0; i < n; i++) { int v = utt[i] < 0 ? -utt[i] : utt[i]; if (v > pk) pk = v; if (v >= 32767) clip++; }
                 printf("   level: peak %d of 32767, %d clipped samples, gain %.1f, %d voiced blocks, text \\"%s\\"\\n", pk, clip, seg.gain, seg.voiced, text);
             }
+            ear_audio_take(utt, n);
             ear_send("BTLV", text);
             armed = 0;
 ''')
@@ -546,6 +655,7 @@ static int ear_key(void) { return gpio_get_level(EAR_KEY_GPIO) == 0; }
 ver = re.sub(r"[^0-9A-Za-z.\-]", "", os.environ.get("BTL_EAR_VERSION", "dev"))[:40] or "dev"
 s = s.replace("@@BTL_EAR_VERSION@@", ver)
 mic.write_text(s)
+(mic.parent / "btl_adpcm.h").write_text((pathlib.Path(__file__).parent / "btl_adpcm.h").read_text())
 
 # Flash layout with two app slots (updates over the air go into the spare one), the speech model and word
 # list at the same places as before. Picked by CONFIG_PARTITION_TABLE_CUSTOM_FILENAME in sdkconfig.ear.
